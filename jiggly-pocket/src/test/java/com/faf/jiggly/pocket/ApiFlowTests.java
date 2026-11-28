@@ -6,6 +6,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import java.io.ByteArrayOutputStream;
 import java.net.CookieManager;
+import java.net.HttpCookie;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -49,12 +50,39 @@ class ApiFlowTests {
         return "user-" + UUID.randomUUID() + "@test.com";
     }
 
+    /** The client's current CSRF token: read from its XSRF-TOKEN cookie, fetched from /auth/csrf first if missing. */
+    private String csrfToken(HttpClient client) throws Exception {
+        var existing = xsrfCookie(client);
+        if (existing != null) {
+            return existing;
+        }
+        assertThat(get(client, "/auth/csrf").statusCode()).isEqualTo(200);
+        var token = xsrfCookie(client);
+        assertThat(token).as("XSRF-TOKEN cookie after GET /auth/csrf").isNotNull();
+        return token;
+    }
+
+    private static String xsrfCookie(HttpClient client) {
+        var cookies = (CookieManager) client.cookieHandler().orElseThrow();
+        return cookies.getCookieStore().getCookies().stream()
+                .filter(c -> c.getName().equals("XSRF-TOKEN") && !c.getValue().isEmpty())
+                .map(HttpCookie::getValue)
+                .findFirst().orElse(null);
+    }
+
     private HttpResponse<byte[]> postJson(HttpClient client, String path, String json) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(url(path)))
+        return postJson(client, path, json, csrfToken(client));
+    }
+
+    /** csrfToken == null sends no X-XSRF-TOKEN header at all. */
+    private HttpResponse<byte[]> postJson(HttpClient client, String path, String json, String csrfToken) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create(url(path)))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json))
-                .build();
-        return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                .POST(HttpRequest.BodyPublishers.ofString(json));
+        if (csrfToken != null) {
+            builder.header("X-XSRF-TOKEN", csrfToken);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private HttpResponse<byte[]> register(HttpClient client, String email, String password) throws Exception {
@@ -73,19 +101,32 @@ class ApiFlowTests {
     }
 
     private HttpResponse<byte[]> upload(HttpClient client, String filename, byte[] content) throws Exception {
+        return upload(client, filename, content, null, csrfToken(client));
+    }
+
+    /** description == null sends no description part; csrfToken == null sends no X-XSRF-TOKEN header. */
+    private HttpResponse<byte[]> upload(HttpClient client, String filename, byte[] content,
+                                        String description, String csrfToken) throws Exception {
         var boundary = "----test" + UUID.randomUUID();
         var out = new ByteArrayOutputStream();
+        if (description != null) {
+            out.write(("--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"description\"\r\n\r\n"
+                    + description + "\r\n").getBytes(StandardCharsets.UTF_8));
+        }
         out.write(("--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\n"
                 + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         out.write(content);
         out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
-        var request = HttpRequest.newBuilder(URI.create(url("/files/upload")))
+        var builder = HttpRequest.newBuilder(URI.create(url("/files/upload")))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray()))
-                .build();
-        return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray()));
+        if (csrfToken != null) {
+            builder.header("X-XSRF-TOKEN", csrfToken);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private static String body(HttpResponse<byte[]> response) {
@@ -152,7 +193,7 @@ class ApiFlowTests {
 
     @Test
     void sessionCookieHasSecurityFlags() throws Exception {
-        var client = newClient();
+         var client = newClient();
         var email = uniqueEmail();
         register(client, email, PASSWORD);
 
@@ -295,5 +336,155 @@ class ApiFlowTests {
             var response = upload(loggedInClient(), "big.txt", new byte[2 * 1024 * 1024]);
             assertThat(response.statusCode()).isEqualTo(413);
         }
+
+    // ---------- CSRF ----------
+
+    @Test
+    void postWithoutCsrfTokenIsRejected() throws Exception {
+        var json = "{\"email\":\"" + uniqueEmail() + "\",\"password\":\"" + PASSWORD + "\"}";
+        var noToken = postJson(newClient(), "/auth/register", json, null);
+        assertThat(noToken.statusCode()).isEqualTo(403);
+        assertThat(body(noToken)).isEqualTo("{\"error\":\"Forbidden\"}");
+
+        // a logged-in user is not enough either: the upload still needs the token
+        var client = loggedInClient();
+        assertThat(upload(client, "a.txt", "data".getBytes(), null, null).statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void wrongCsrfTokenIsRejected() throws Exception {
+        var client = newClient();
+        csrfToken(client);   // the client has a real cookie, but sends something else in the header
+        var json = "{\"email\":\"" + uniqueEmail() + "\",\"password\":\"" + PASSWORD + "\"}";
+        assertThat(postJson(client, "/auth/register", json, "not-the-token").statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void csrfEndpointGivesTokenInBodyAndCookie() throws Exception {
+        var client = newClient();
+        var response = get(client, "/auth/csrf");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(body(response)).contains("X-XSRF-TOKEN").contains(xsrfCookie(client));
+
+        var cookie = response.headers().allValues("Set-Cookie").stream()
+                .filter(c -> c.startsWith("XSRF-TOKEN="))
+                .findFirst().orElseThrow();
+        assertThat(cookie).doesNotContainIgnoringCase("HttpOnly");   // the frontend JS must be able to read it
+        assertThat(cookie).containsIgnoringCase("SameSite=Strict");
+    }
+
+    @Test
+    void loginGivesNewSessionAndNewCsrfToken() throws Exception {
+        var client = newClient();
+        var email = uniqueEmail();
+        register(client, email, PASSWORD);
+
+        var tokenBefore = csrfToken(client);
+        var first = login(client, email, PASSWORD);
+        var tokenAfter = xsrfCookie(client);
+        assertThat(tokenAfter).isNotNull().isNotEqualTo(tokenBefore);
+
+        // logging in again (while already having a session) must not keep the old session id
+        var second = login(client, email, PASSWORD);
+        assertThat(sessionId(second)).isNotEqualTo(sessionId(first));
+    }
+
+    private static String sessionId(HttpResponse<byte[]> response) {
+        return response.headers().allValues("Set-Cookie").stream()
+                .filter(c -> c.startsWith("JSESSIONID="))
+                .map(c -> c.substring("JSESSIONID=".length(), c.indexOf(';')))
+                .findFirst().orElseThrow();
+    }
+
+    // ---------- headers and errors ----------
+
+    @Test
+    void securityHeadersArePresent() throws Exception {
+        for (var response : new HttpResponse[]{get(newClient(), "/auth/csrf"), get(newClient(), "/auth/me")}) {
+            var headers = response.headers();
+            assertThat(headers.firstValue("Content-Security-Policy")).hasValueSatisfying(csp ->
+                    assertThat(csp).contains("default-src 'self'").contains("frame-ancestors 'none'"));
+            assertThat(headers.firstValue("X-Frame-Options")).hasValue("DENY");
+            assertThat(headers.firstValue("X-Content-Type-Options")).hasValue("nosniff");
+            assertThat(headers.firstValue("Referrer-Policy")).hasValue("no-referrer");
+        }
+    }
+
+    @Test
+    void protectedEndpointWithoutLoginGives401Json() throws Exception {
+        var anonymous = newClient();
+        for (var path : new String[]{"/auth/me", "/files/" + UUID.randomUUID(), "/some/unknown/path"}) {
+            var response = get(anonymous, path);
+            assertThat(response.statusCode()).as(path).isEqualTo(401);
+            assertThat(response.headers().firstValue("Location")).as("no redirect to a login page").isEmpty();
+            assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(type ->
+                    assertThat(type).startsWith("application/json"));
+            assertThat(body(response)).isEqualTo("{\"error\":\"Not logged in\"}");
+        }
+    }
+
+    @Test
+    void errorResponsesContainNoStackTrace() throws Exception {
+        var client = loggedInClient();
+        var responses = new HttpResponse[]{
+                postJson(newClient(), "/auth/register", "{ this is not json"),            // 400
+                postJson(newClient(), "/auth/login", "[1, 2, 3]"),                        // 400
+                get(client, "/no/such/endpoint"),                                          // 404
+                postJson(client, "/auth/me", "{}"),                                        // 405
+        };
+        var expected = new int[]{400, 400, 404, 405};
+
+        for (int i = 0; i < responses.length; i++) {
+            @SuppressWarnings("unchecked")
+            HttpResponse<byte[]> response = responses[i];
+            var text = body(response);
+            assertThat(response.statusCode()).as(text).isEqualTo(expected[i]);
+            assertThat(text).startsWith("{\"error\":");
+            assertThat(text).doesNotContain("Exception", "trace", "at com.", "at org.", "jackson", "springframework");
+        }
+    }
+
+    // ---------- input validation limits ----------
+
+    @Test
+    void emailLongerThan254IsRejected() throws Exception {
+        // otherwise valid addresses (local part <= 64, labels <= 63), so only the length decides
+        var unique = UUID.randomUUID().toString().substring(0, 8);
+        var max = unique + "a".repeat(56) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(57) + ".com";
+        var tooLong = unique + "a".repeat(56) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(58) + ".com";
+        assertThat(max).hasSize(254);
+        assertThat(tooLong).hasSize(255);
+
+        assertThat(register(newClient(), max, PASSWORD).statusCode()).isEqualTo(201);
+        assertThat(register(newClient(), tooLong, PASSWORD).statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void passwordLengthLimits() throws Exception {
+        assertThat(register(newClient(), uniqueEmail(), "1234567").statusCode()).isEqualTo(400);           // 7
+        assertThat(register(newClient(), uniqueEmail(), "12345678").statusCode()).isEqualTo(201);          // 8
+        assertThat(register(newClient(), uniqueEmail(), "x".repeat(72)).statusCode()).isEqualTo(201);      // BCrypt max
+        assertThat(register(newClient(), uniqueEmail(), "x".repeat(73)).statusCode()).isEqualTo(400);      // > 72 bytes
+        assertThat(register(newClient(), uniqueEmail(), "x".repeat(129)).statusCode()).isEqualTo(400);     // > 128
+        // a too-long password at login is just a failed login, never a server error
+        assertThat(login(newClient(), uniqueEmail(), "x".repeat(100)).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void missingFieldsAreRejected() throws Exception {
+        assertThat(postJson(newClient(), "/auth/register", "{}").statusCode()).isEqualTo(400);
+        assertThat(postJson(newClient(), "/auth/login", "{}").statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void descriptionLongerThan500IsRejected() throws Exception {
+        var client = loggedInClient();
+        var ok = upload(client, "a.txt", "data".getBytes(), "d".repeat(500), csrfToken(client));
+        assertThat(ok.statusCode()).isEqualTo(201);
+
+        var tooLong = upload(client, "a.txt", "data".getBytes(), "d".repeat(501), csrfToken(client));
+        assertThat(tooLong.statusCode()).isEqualTo(400);
+        assertThat(body(tooLong)).isEqualTo("{\"error\":\"Description must be at most 500 characters\"}");
+    }
 
     }

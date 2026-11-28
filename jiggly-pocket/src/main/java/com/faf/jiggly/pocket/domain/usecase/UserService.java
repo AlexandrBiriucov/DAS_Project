@@ -1,16 +1,21 @@
 package com.faf.jiggly.pocket.domain.usecase;
 
-import com.faf.jiggly.pocket.domain.model.DocumentDraft;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import java.util.UUID;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
+
 @Service
 public class UserService {
+    /** BCrypt only uses the first 72 bytes, and Spring Security rejects longer input. */
+    static final int BCRYPT_MAX_BYTES = 72;
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
@@ -20,28 +25,38 @@ public class UserService {
     }
 
     public User register(String email, String rawPassword) {
-        var normalizedEmail = email.trim().toLowerCase();
+        if (tooLongForBcrypt(rawPassword)) {
+            throw new InvalidPasswordException("Password must be at most " + BCRYPT_MAX_BYTES + " bytes");
+        }
+        var normalizedEmail = normalize(email);
 
         if (userRepository.findByEmail(normalizedEmail).isPresent()) {
             throw new IllegalStateException("Email already registered");
         }
 
-           var hash = passwordEncoder.encode(rawPassword);   // BCrypt
-        //    System.out.println("STORED HASH" + hash); //see the hash 
-
-
+        var hash = passwordEncoder.encode(rawPassword);   // BCrypt
         return userRepository.save(new User(UserId.of(UUID.randomUUID()), normalizedEmail, hash));
     }
 
-
     public Optional<User> authenticate(String email, String rawPassword) {
-    var normalizedEmail = email.trim().toLowerCase();
-    return userRepository.findByEmail(normalizedEmail)
-            .filter(user -> passwordEncoder.matches(rawPassword, user.passwordHash()));
+        if (tooLongForBcrypt(rawPassword)) {
+            return Optional.empty();   // no stored password can be this long
+        }
+        return userRepository.findByEmail(normalize(email))
+                .filter(user -> passwordEncoder.matches(rawPassword, user.passwordHash()));
     }
 
-    
+    private static String normalize(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
 
+    private static boolean tooLongForBcrypt(String rawPassword) {
+        return rawPassword.getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES;
+    }
 
-
+    public static class InvalidPasswordException extends RuntimeException {
+        public InvalidPasswordException(String message) {
+            super(message);
+        }
+    }
 }

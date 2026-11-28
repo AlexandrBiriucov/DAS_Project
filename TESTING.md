@@ -1,10 +1,7 @@
-# How to run and test Jiggly (current state: after Phase 1)
+# How to run and test Jiggly (current state: after Phase 2)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
-
-> After Phase 2 (Spring Security + CSRF) the POST commands below will need a CSRF token.
-> Update this file when that happens.
 
 ## 0. Requirements
 
@@ -31,20 +28,20 @@ git status         # .env must NOT appear in the list
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 31, Failures: 0` (number grows as tests are added).
+Expected: `Tests run: 42, Failures: 0` (number grows as tests are added).
 
 ## 3. Start the app locally
 
-`java -jar` does not read `.env`, so set the key in the terminal first (same key as in `.env`):
+The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`:
 
 ```powershell
-$env:JIGGLY_ENCRYPTION_KEY = "PASTE_YOUR_KEY_HERE"
 .\mvnw.cmd -pl jiggly-pocket -am package -DskipTests
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. App runs at `http://localhost:8080`. Keep this window open.
+(Setting `$env:JIGGLY_ENCRYPTION_KEY` in the terminal still works too, and wins over `.env`.)
 
-## 4. Manual test: prepare test files
+## 4. Manual test: prepare test files and a helper
 
 In a **second** PowerShell window, in a scratch folder outside the repo:
 
@@ -53,37 +50,70 @@ mkdir C:\jiggly-test; cd C:\jiggly-test
 '{"email":"alice@test.com","password":"supersecret123"}' | Set-Content alice.json
 '{"email":"bob@test.com","password":"supersecret123"}'   | Set-Content bob.json
 "hello, this is a secret" | Set-Content secret.txt
+
+# reads the current CSRF token from a curl cookie file
+function Get-Xsrf($jar) { ((Select-String -Path $jar -Pattern "XSRF-TOKEN").Line -split "`t")[-1] }
 ```
+
+### How CSRF works now
+
+Every `POST` (including register and login) needs the CSRF token in the `X-XSRF-TOKEN` header,
+matching the `XSRF-TOKEN` cookie. Without it the answer is `403 {"error":"Forbidden"}`.
+
+- Get a token first: `GET /auth/csrf` (sets the cookie and also returns it in the body).
+- Always use **both** `-b` (send cookies) and `-c` (save new cookies) with the same file, because
+  **login gives a new CSRF token** (and a new session): read it again with `Get-Xsrf` after logging in.
 
 ## 5. Register, log in, check session
 
 ```powershell
-curl.exe -i -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/register
-curl.exe -i -c alice-cookies.txt -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/login
+curl.exe -i -c alice-cookies.txt http://localhost:8080/auth/csrf
+curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/register
+curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/login
 curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me
 ```
-Expected: `201`, then `200` with `Set-Cookie: JSESSIONID=...; HttpOnly; SameSite=Strict`, then `200` with the user id.
+Expected:
+1. `200`, `{"headerName":"X-XSRF-TOKEN","token":"..."}` and `Set-Cookie: XSRF-TOKEN=...; SameSite=Strict` (no HttpOnly, on purpose).
+2. `201` with the new user id.
+3. `200`, `Set-Cookie: JSESSIONID=...; HttpOnly; SameSite=Strict` and a new `XSRF-TOKEN`.
+4. `200` with the user id.
+
+Every response also has the security headers: `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 
 ## 6. Upload and download
 
 ```powershell
-curl.exe -i -b alice-cookies.txt -F "file=@secret.txt" http://localhost:8080/files/upload
+curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -F "file=@secret.txt" -F "description=my notes" http://localhost:8080/files/upload
 # copy the "id" from the response:
 curl.exe -b alice-cookies.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
 type downloaded.txt
 ```
-Expected: the original text.
+Expected: `201`, then the original text.
 
 ## 7. Security checks
 
 | Test | Command | Expected |
 |---|---|---|
-| Download without login | `curl.exe -i http://localhost:8080/files/PASTE_ID` | 401 |
+| POST without CSRF token | `curl.exe -i -H "Content-Type: application/json" --data-binary "@bob.json" http://localhost:8080/auth/register` | 403 `{"error":"Forbidden"}` |
+| Upload without CSRF token (logged in) | `curl.exe -i -b alice-cookies.txt -F "file=@secret.txt" http://localhost:8080/files/upload` | 403 |
+| Download without login | `curl.exe -i http://localhost:8080/files/PASTE_ID` | 401 `{"error":"Not logged in"}`, no redirect |
+| Unknown URL without login | `curl.exe -i http://localhost:8080/whatever` | 401 (deny by default) |
 | Other user tries Alice's file | Register + log in Bob (as in step 5, with `bob.json` / `bob-cookies.txt`), then `curl.exe -i -b bob-cookies.txt http://localhost:8080/files/PASTE_ID` | 404 |
 | Wrong password | Change the password in `alice.json`, log in | 401 |
+| Invalid input | Register with a 7-character password, or upload with a description over 500 characters | 400 JSON |
+| Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
 | File encrypted on disk | Open the file in `C:\DAS_Project\uploads\` in Notepad | Gibberish, no "hello" |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
-| Logout | `curl.exe -i -X POST -b alice-cookies.txt http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
+| Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
+
+## Input limits
+
+| Field | Rule |
+|---|---|
+| email | valid format, max 254 characters |
+| password | 8–128 characters **and** at most 72 bytes (BCrypt limit; 72 ASCII characters) |
+| description | max 500 characters |
 
 ## Known limitations (current state)
 
