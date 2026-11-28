@@ -16,7 +16,6 @@
     <name>jiggly</name>
 
     <modules>
-        <module>jiggly-web-bff</module>
         <module>jiggly-pocket</module>
     </modules>
 

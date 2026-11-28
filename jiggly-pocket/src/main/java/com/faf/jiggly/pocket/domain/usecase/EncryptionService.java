@@ -48,7 +48,7 @@ public class EncryptionService {
     }
 
     /** Expects IV + ciphertext, as produced by encrypt(). */
-    public byte[] decrypt(byte[] data) {
+    public byte[] decrypt(byte[] data) { 
         try {
             byte[] iv = Arrays.copyOfRange(data, 0, IV_LENGTH);
 
@@ -62,4 +62,3 @@ public class EncryptionService {
 }
 
 
-//FSC4ukfGdXLhZkfugiE+MukosyckKOospVojwqYwa1Y=

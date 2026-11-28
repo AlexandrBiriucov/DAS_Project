@@ -1,6 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
-import com.faf.jiggly.pocket.adapter.out.storage.EncryptedFileStore;
+import com.faf.jiggly.pocket.domain.port.FileStorage;
 import com.faf.jiggly.pocket.domain.model.DocumentDraft;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.usecase.DocumentService;
@@ -28,11 +28,11 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 @RequestMapping("/files")
 public class FileController {
     private final DocumentService documentService;
-    private final EncryptedFileStore fileStore;
+    private final FileStorage fileStore;
     private final FileValidator fileValidator;
 
     
-    public FileController(DocumentService documentService, EncryptedFileStore fileStore, FileValidator fileValidator) {
+    public FileController(DocumentService documentService, FileStorage fileStore, FileValidator fileValidator) {
         this.documentService = documentService;
         this.fileStore = fileStore;
         this.fileValidator = fileValidator;

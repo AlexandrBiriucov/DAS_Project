@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 // 32 zero bytes, base64. Test key only, never use it for real data.
-                "jiggly.encryption-key=FSC4ukfGdXLhZkfugiE+MukosyckKOospVojwqYwa1Y=",
+                "jiggly.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "jiggly.storage-dir=target/test-uploads",
                 // tests use plain http, and a Secure cookie would not be sent over http
                 "server.servlet.session.cookie.secure=false",

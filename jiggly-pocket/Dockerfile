@@ -10,7 +10,6 @@ WORKDIR /workspace
 # even though only jiggly-pocket is built.
 COPY pom.xml .
 COPY jiggly-pocket/pom.xml jiggly-pocket/
-COPY jiggly-web-bff/pom.xml jiggly-web-bff/
 COPY jiggly-pocket/src jiggly-pocket/src
 
 # The cache mount keeps ~/.m2 between builds, so dependencies download only once.

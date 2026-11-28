@@ -82,6 +82,7 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("id", session.getAttribute("userId")));
     }
 
+    
 
 
 }

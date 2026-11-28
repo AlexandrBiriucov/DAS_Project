@@ -48,7 +48,7 @@ public class FileValidator {
         String expected = EXTENSION_TO_TYPE.get(extensionOf(filename));
         if (expected != null && !expected.equals(detected)) {
             throw new InvalidFileException(415, "File content does not match its extension");
-        }
+        } 
         return detected;
     }
 

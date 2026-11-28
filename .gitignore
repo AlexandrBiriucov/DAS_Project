@@ -31,3 +31,11 @@ build/
 ### VS Code ###
 .vscode/
 /docker-volumes/
+
+
+
+
+### Local secrets and data ###
+.env
+uploads/
+CLAUDE.md
