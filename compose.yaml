@@ -1,4 +1,27 @@
 services:
+  postgres:
+    container_name: "jiggly-postgres"
+    image: "postgres:17-alpine"   # pinned major version, never "latest"
+    # Only the three Postgres variables are passed in (not the whole .env),
+    # so the database container never sees the app's encryption key.
+    # Compose reads them from .env; ":?" stops with an error if one is missing.
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data   # data survives container removal/rebuild
+    ports:
+      # loopback only: local "java -jar" runs can connect, other machines cannot
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      # "$$" = a literal "$", so the variables are expanded inside the container
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   jiggly-pocket:
     container_name: "jiggly-pocket"
     platform: linux/amd64
@@ -6,5 +29,11 @@ services:
       context: .
       dockerfile: jiggly-pocket/Dockerfile
     env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy   # start the app only once Postgres accepts connections
     ports:
       - "8081:8080"
+
+volumes:
+  postgres-data:
