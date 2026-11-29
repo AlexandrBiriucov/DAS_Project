@@ -14,6 +14,11 @@ spring:
     # credentials come from .env (never hardcoded)
     username: ${POSTGRES_USER}
     password: ${POSTGRES_PASSWORD}
+    hikari:
+      data-source-properties:
+        # keep Postgres' "Detail: Key (email)=(...) already exists" out of exceptions and logs (personal data);
+        # the error and the constraint name are still reported
+        logServerErrorDetail: false
   jpa:
     hibernate:
       # Flyway owns the schema; Hibernate only checks that entities match it and never changes it

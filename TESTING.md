@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 3, step 3.2 — app connected to Postgres)
+# How to run and test Jiggly (current state: Phase 3, step 3.3 — users stored in Postgres)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -30,7 +30,7 @@ git status         # .env must NOT appear in the list
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 49, Failures: 0` (number grows as tests are added).
+Expected: `Tests run: 55, Failures: 0` (number grows as tests are added).
 The `@SpringBootTest` tests start a temporary Postgres 17 container (Testcontainers), so Docker Desktop
 must be running. It does not touch the compose database.
 
@@ -128,6 +128,22 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 ```
 Expected: tables `users`, `documents` and `flyway_schema_history`.
 
+### Users survive a restart
+
+1. Register and log in Alice (step 5).
+2. Stop the app (Ctrl+C in its window) and start it again with the same `java -jar` command.
+3. Log in again (fresh cookie file, because the old session is gone):
+   ```powershell
+   curl.exe -s -c alice2.txt http://localhost:8080/auth/csrf
+   curl.exe -i -b alice2.txt -c alice2.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice2.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/login
+   ```
+   Expected: `200` with the same user id as before the restart.
+4. Look at the row:
+   ```powershell
+   docker compose exec postgres psql -U jiggly -d jiggly -c "select id, email, password_hash from users;"
+   ```
+   Expected: lowercase email, and `password_hash` starting with `$2a$10$` (BCrypt, 60 characters), never the password.
+
 ## Input limits
 
 | Field | Rule |
@@ -138,5 +154,5 @@ Expected: tables `users`, `documents` and `flyway_schema_history`.
 
 ## Known limitations (current state)
 
-- The tables exist, but the app does not use them yet: users and file records are still in memory and disappear when the app stops (encrypted files stay in `uploads\`). Fixed in Phase 3 steps 3.3/3.4 (JPA adapters).
+- Users are stored in Postgres, but file records are still in memory: after a restart users can log in, but their file list is gone (encrypted files stay in `uploads\`). Fixed in Phase 3 step 3.4.
 - Docker: the container will most likely crash on startup because the app can't create its `uploads` folder. Fixed in Phase 3 (volume at `/data/uploads`).
