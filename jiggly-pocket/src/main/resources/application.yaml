@@ -7,10 +7,34 @@ spring:
   autoconfigure:
     # users come from UserService, so Boot must not create its default "user" with a generated password
     exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+  datasource:
+    # local runs: Postgres from "docker compose up -d postgres" on localhost;
+    # in Docker, compose sets JIGGLY_DB_URL to the "postgres" service name instead
+    url: ${JIGGLY_DB_URL:jdbc:postgresql://localhost:5432/jiggly}
+    # credentials come from .env (never hardcoded)
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+  jpa:
+    hibernate:
+      # Flyway owns the schema; Hibernate only checks that entities match it and never changes it
+      ddl-auto: validate
+    # no lazy DB access from controllers/views: transactions end in the service layer
+    open-in-view: false
+    # SQL logging off (bound parameters could contain emails or password hashes)
+    show-sql: false
+  flyway:
+    # migrations live in src/main/resources/db/migration (V1__init.sql, ...)
+    locations: classpath:db/migration
   servlet:
     multipart:
       max-file-size: 10MB
       max-request-size: 10MB
+
+logging:
+  level:
+    # keep SQL statements and their bound values out of the logs
+    org.hibernate.SQL: off
+    org.hibernate.orm.jdbc.bind: off
 
 server:
   error:

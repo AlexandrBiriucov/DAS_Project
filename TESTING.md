@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: after Phase 2)
+# How to run and test Jiggly (current state: Phase 3, step 3.2 — app connected to Postgres)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -7,19 +7,21 @@ Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
 
 ```powershell
 java -version      # must say 25
+docker version     # Docker Desktop must be running (for Postgres and for the tests)
 ```
 No Maven install needed: the project includes `mvnw.cmd`.
 
 ## 1. One-time setup: the `.env` file
 
-`.env` holds the encryption key. It is in `.gitignore`, so it is never committed: everyone creates their own.
+`.env` holds the encryption key and the Postgres credentials. It is in `.gitignore`, so it is never committed: everyone creates their own.
 
 ```powershell
 cd C:\DAS_Project
 copy .env.example .env
 # generate a secure random key (32 bytes, base64):
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
-notepad .env       # paste the key after JIGGLY_ENCRYPTION_KEY=  (no spaces, no quotes), save
+notepad .env       # paste the key after JIGGLY_ENCRYPTION_KEY=  (no spaces, no quotes);
+                   # generate a second value the same way for POSTGRES_PASSWORD=, save
 git status         # .env must NOT appear in the list
 ```
 
@@ -28,11 +30,21 @@ git status         # .env must NOT appear in the list
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 42, Failures: 0` (number grows as tests are added).
+Expected: `Tests run: 49, Failures: 0` (number grows as tests are added).
+The `@SpringBootTest` tests start a temporary Postgres 17 container (Testcontainers), so Docker Desktop
+must be running. It does not touch the compose database.
 
 ## 3. Start the app locally
 
-The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`:
+The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.
+First start Postgres (only Postgres, in Docker; reachable on `127.0.0.1:5432` only):
+
+```powershell
+docker compose up -d postgres
+docker compose ps                 # postgres must show "healthy"
+```
+
+Then build and start the app. At startup Flyway creates the tables (log: `Successfully applied 1 migration`).
 
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am package -DskipTests
@@ -107,6 +119,15 @@ Expected: `201`, then the original text.
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
 
+## 8. Look at the database
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "\dt"
+docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
+docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
+```
+Expected: tables `users`, `documents` and `flyway_schema_history`.
+
 ## Input limits
 
 | Field | Rule |
@@ -117,5 +138,5 @@ Expected: `201`, then the original text.
 
 ## Known limitations (current state)
 
-- Users and file records are in memory: they disappear when the app stops (encrypted files stay in `uploads\`). Fixed in Phase 3 (Postgres).
+- The tables exist, but the app does not use them yet: users and file records are still in memory and disappear when the app stops (encrypted files stay in `uploads\`). Fixed in Phase 3 steps 3.3/3.4 (JPA adapters).
 - Docker: the container will most likely crash on startup because the app can't create its `uploads` folder. Fixed in Phase 3 (volume at `/data/uploads`).

@@ -3,6 +3,7 @@ package com.faf.jiggly.pocket;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 
 import java.io.ByteArrayOutputStream;
 import java.net.CookieManager;
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "spring.servlet.multipart.max-file-size=1MB",
                 "spring.servlet.multipart.max-request-size=1MB",
         })
+@Import(TestcontainersConfiguration.class)
 class ApiFlowTests {
 
     private static final String PASSWORD = "supersecret123";
