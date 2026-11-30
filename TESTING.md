@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 3, step 3.3 — users stored in Postgres)
+# How to run and test Jiggly (current state: Phase 3, step 3.4 — users and file records stored in Postgres)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -30,7 +30,7 @@ git status         # .env must NOT appear in the list
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 55, Failures: 0` (number grows as tests are added).
+Expected: `Tests run: 61, Failures: 0` (number grows as tests are added).
 The `@SpringBootTest` tests start a temporary Postgres 17 container (Testcontainers), so Docker Desktop
 must be running. It does not touch the compose database.
 
@@ -144,6 +144,23 @@ Expected: tables `users`, `documents` and `flyway_schema_history`.
    ```
    Expected: lowercase email, and `password_hash` starting with `$2a$10$` (BCrypt, 60 characters), never the password.
 
+### Files survive a restart
+
+1. Logged in as Alice, upload `secret.txt` (step 6) and copy the `id` from the response.
+2. Restart the app, log in again with a fresh cookie file (as above, `alice2.txt`).
+3. Download it again:
+   ```powershell
+   curl.exe -b alice2.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
+   type downloaded.txt
+   ```
+   Expected: the original text. Bob (or any other user) still gets `404` for this id.
+4. Look at the rows:
+   ```powershell
+   docker compose exec postgres psql -U jiggly -d jiggly -c "select id, user_id, title, path from documents;"
+   ```
+   Expected: `user_id` is Alice's id, `title` is `secret.txt`, `path` is the random UUID name of the
+   encrypted file in `uploads\` (same name on disk, content unreadable).
+
 ## Input limits
 
 | Field | Rule |
@@ -151,8 +168,9 @@ Expected: tables `users`, `documents` and `flyway_schema_history`.
 | email | valid format, max 254 characters |
 | password | 8–128 characters **and** at most 72 bytes (BCrypt limit; 72 ASCII characters) |
 | description | max 500 characters |
+| file name (title) | max 255 characters |
 
 ## Known limitations (current state)
 
-- Users are stored in Postgres, but file records are still in memory: after a restart users can log in, but their file list is gone (encrypted files stay in `uploads\`). Fixed in Phase 3 step 3.4.
+- Sessions are still in memory: after an app restart everyone has to log in again (accounts and files are kept).
 - Docker: the container will most likely crash on startup because the app can't create its `uploads` folder. Fixed in Phase 3 (volume at `/data/uploads`).

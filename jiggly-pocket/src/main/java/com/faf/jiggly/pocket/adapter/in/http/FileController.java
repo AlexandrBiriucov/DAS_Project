@@ -29,6 +29,9 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/files")
 public class FileController {
+    /** Same limit as documents.title varchar(255) in V1__init.sql. */
+    static final int MAX_TITLE_LENGTH = 255;
+
     private final DocumentService documentService;
     private final FileStorage fileStore;
     private final FileValidator fileValidator;
@@ -50,6 +53,11 @@ public class FileController {
         }
 
         var title = cleanFilename(file.getOriginalFilename());
+        if (title.length() > MAX_TITLE_LENGTH) {
+            // checked before anything is stored, so a too-long name can't leave an orphaned encrypted file
+            return ResponseEntity.badRequest().body(Map.of("error",
+                    "File name must be at most " + MAX_TITLE_LENGTH + " characters"));
+        }
         var bytes = file.getBytes();
 
         fileValidator.validate(title, bytes);        // checks the real type and size; errors -> GlobalExceptionHandler

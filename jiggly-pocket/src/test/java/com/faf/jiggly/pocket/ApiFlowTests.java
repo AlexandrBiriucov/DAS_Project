@@ -489,4 +489,15 @@ class ApiFlowTests {
         assertThat(body(tooLong)).isEqualTo("{\"error\":\"Description must be at most 500 characters\"}");
     }
 
+    @Test
+    void fileNameLongerThan255IsRejected() throws Exception {
+        var client = loggedInClient();
+        var ok = upload(client, "n".repeat(251) + ".txt", "data".getBytes());   // exactly 255
+        assertThat(ok.statusCode()).isEqualTo(201);
+
+        var tooLong = upload(client, "n".repeat(252) + ".txt", "data".getBytes());   // 256
+        assertThat(tooLong.statusCode()).isEqualTo(400);
+        assertThat(body(tooLong)).isEqualTo("{\"error\":\"File name must be at most 255 characters\"}");
+    }
+
     }

@@ -60,11 +60,19 @@ public class AuthController {
             @Size(max = 128, message = "Password must be at most 128 characters")
             String password) {}
 
+
+
+
+
     /** Public. Gives the client a CSRF token (also set as the XSRF-TOKEN cookie) before its first POST. */
     @GetMapping("/csrf")
     public Map<String, String> csrf(CsrfToken token) {
         return Map.of("headerName", token.getHeaderName(), "token", token.getToken());
     }
+
+
+
+
 
     @PostMapping("/register")
     public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request) {
@@ -94,10 +102,14 @@ public class AuthController {
             oldSession.invalidate();
         }
 
+
+        
         var principal = new AuthenticatedUser(user.get().id().asString());
+
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
                 principal, null, AuthorityUtils.createAuthorityList("ROLE_USER"));
         var context = SecurityContextHolder.createEmptyContext();
+        
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, httpRequest, httpResponse);   // stored in the new session
