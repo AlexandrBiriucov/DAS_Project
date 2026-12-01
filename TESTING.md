@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 3, step 3.4 — users and file records stored in Postgres)
+# How to run and test Jiggly (current state: Phase 3, step 3.5 — Postgres + uploads volume, full Docker run)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -30,7 +30,7 @@ git status         # .env must NOT appear in the list
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 61, Failures: 0` (number grows as tests are added).
+Expected: `Tests run: 62, Failures: 0` (number grows as tests are added).
 The `@SpringBootTest` tests start a temporary Postgres 17 container (Testcontainers), so Docker Desktop
 must be running. It does not touch the compose database.
 
@@ -161,16 +161,50 @@ Expected: tables `users`, `documents` and `flyway_schema_history`.
    Expected: `user_id` is Alice's id, `title` is `secret.txt`, `path` is the random UUID name of the
    encrypted file in `uploads\` (same name on disk, content unreadable).
 
+## 9. Full stack in Docker (port 8081)
+
+Both containers: Postgres and the app. The app waits until Postgres is healthy, runs Flyway, and is
+reachable on `http://localhost:8081` (port 8080 inside the container).
+
+```powershell
+docker compose up --build -d
+docker compose ps          # jiggly-postgres "healthy", jiggly-pocket "Up"
+docker compose logs jiggly-pocket | Select-String "Flyway|Schema|Started"
+docker volume ls           # das_project_postgres-data and das_project_uploads
+```
+
+Then run steps 4–6 against **8081** instead of 8080 (use new cookie files, e.g. `alice-docker.txt`).
+
+### Files survive a container rebuild
+
+1. Upload a file on 8081 and copy its id.
+2. Stop and remove the containers, keep the volumes (no `-v`!), start again:
+   ```powershell
+   docker compose down
+   docker compose up -d
+   ```
+3. Log in again (fresh cookie file) and download the same id: `200` and the original content.
+
+`docker compose down -v` would also delete both volumes: all users, records and files are gone.
+
+### Local run vs Docker: separate upload folders
+
+Local `java -jar` writes encrypted files to `C:\DAS_Project\uploads\`; the Docker app writes to the
+`uploads` volume (`/data/uploads` inside the container). Both use the **same** Postgres database.
+So a file uploaded in one mode is listed in the database but its encrypted file is not visible to the
+other mode: downloading it there gives `404 {"error":"Not found"}` (never a 500).
+
 ## Input limits
 
-| Field | Rule |
+| Field                 |   Rule |
 |---|---|
-| email | valid format, max 254 characters |
-| password | 8–128 characters **and** at most 72 bytes (BCrypt limit; 72 ASCII characters) |
-| description | max 500 characters |
-| file name (title) | max 255 characters |
+| email           | valid format, max 254 characters |
+| password        | 8–128 characters **and** at most 72 bytes (BCrypt limit; 72 ASCII characters) |
+| description           | max 500 characters |
+| file name (title)     | max 255 characters |
 
 ## Known limitations (current state)
 
 - Sessions are still in memory: after an app restart everyone has to log in again (accounts and files are kept).
-- Docker: the container will most likely crash on startup because the app can't create its `uploads` folder. Fixed in Phase 3 (volume at `/data/uploads`).
+- Local runs and Docker runs share the database but not the upload folder (see section 9).
+- The app connects as the database owner (`POSTGRES_USER`); a separate low-privilege role would be extra hardening.

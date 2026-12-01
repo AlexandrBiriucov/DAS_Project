@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.UUID;
 
@@ -35,10 +36,16 @@ public class EncryptedFileStore implements FileStorage {
         return storedName;
     }
 
+    /**
+     * Throws {@link UncheckedIOException} with a {@link NoSuchFileException} cause if the file is not there
+     * (e.g. a record created by a local run, whose file is in the local uploads folder, not in the Docker volume).
+     */
     @Override
     public byte[] read(String storedName) {
         try {
             return encryption.decrypt(Files.readAllBytes(pathOf(storedName)));
+        } catch (NoSuchFileException e) {
+            throw new UncheckedIOException("Stored file not found", e);
         } catch (IOException e) {
             throw new UncheckedIOException("Could not read file", e);
         }

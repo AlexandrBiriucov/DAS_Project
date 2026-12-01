@@ -26,6 +26,13 @@ WORKDIR /app
 
 RUN groupadd --system spring && useradd --system --gid spring spring
 
+# Upload folder for the "uploads" named volume. Created here and owned by "spring" (mode 700: only
+# that user): when Docker fills a new, empty named volume it copies this folder's owner and
+# permissions, so the non-root app can write there and nobody else can read it.
+RUN mkdir -p /data/uploads \
+    && chown spring:spring /data/uploads \
+    && chmod 700 /data/uploads
+
 COPY --from=build /workspace/extracted/dependencies/ ./
 COPY --from=build /workspace/extracted/spring-boot-loader/ ./
 COPY --from=build /workspace/extracted/snapshot-dependencies/ ./

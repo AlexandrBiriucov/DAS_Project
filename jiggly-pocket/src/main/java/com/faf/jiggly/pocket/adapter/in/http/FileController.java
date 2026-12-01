@@ -5,6 +5,8 @@ import com.faf.jiggly.pocket.domain.port.FileStorage;
 import com.faf.jiggly.pocket.domain.usecase.DocumentService;
 import com.faf.jiggly.pocket.domain.usecase.FileValidator;
 import jakarta.validation.constraints.Size;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -20,7 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.NoSuchFileException;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,6 +33,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/files")
 public class FileController {
+    private static final Logger LOG = LoggerFactory.getLogger(FileController.class);
+
     /** Same limit as documents.title varchar(255) in V1__init.sql. */
     static final int MAX_TITLE_LENGTH = 255;
 
@@ -89,7 +95,18 @@ public class FileController {
             return notFound();
         }
 
-        var bytes = fileStore.read(document.get().path());   // decrypted here, only for the owner
+        byte[] bytes;
+        try {
+            bytes = fileStore.read(document.get().path());   // decrypted here, only for the owner
+        } catch (UncheckedIOException e) {
+            if (!(e.getCause() instanceof NoSuchFileException)) {
+                throw e;   // any other I/O problem: generic 500 from GlobalExceptionHandler
+            }
+            // the record exists but the encrypted file doesn't (e.g. created by a local run, file not in
+            // the Docker volume): tell the client "not found", log only the document id
+            LOG.warn("Encrypted file missing for document {}", documentId);
+            return notFound();
+        }
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)

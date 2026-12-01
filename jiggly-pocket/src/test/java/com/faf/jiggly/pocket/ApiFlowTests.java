@@ -1,6 +1,8 @@
 package com.faf.jiggly.pocket;
 
+import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -38,6 +40,9 @@ class ApiFlowTests {
 
     @Value("${local.server.port}")
     private int port;
+
+    @Autowired
+    private DocumentRepository documentRepository;
 
     /** One "user" = one HTTP client with its own cookie jar. */
     private HttpClient newClient() {
@@ -249,6 +254,20 @@ class ApiFlowTests {
         var downloaded = get(client, "/files/" + extractId(uploaded));
         assertThat(downloaded.statusCode()).isEqualTo(200);
         assertThat(downloaded.body()).isEqualTo(original);
+    }
+
+    @Test
+    void recordWithoutEncryptedFileGives404NotA500() throws Exception {
+        // e.g. a record created by a local run, whose file is in the local uploads folder, not in the Docker volume
+        var client = loggedInClient();
+        var id = extractId(upload(client, "gone.txt", "data".getBytes()));
+        var storedName = documentRepository.findById(UUID.fromString(id)).orElseThrow().path();
+        Files.delete(Path.of("target/test-uploads", storedName));
+
+        var response = get(client, "/files/" + id);
+
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Not found\"}");   // same answer as an unknown id, no details
     }
 
     @Test

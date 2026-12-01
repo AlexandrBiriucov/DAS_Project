@@ -57,4 +57,5 @@ server:
 
 jiggly:
   encryption-key: ${JIGGLY_ENCRYPTION_KEY}
-  storage-dir: uploads
+  # local runs: uploads folder in the start folder; Docker: /data/uploads (named volume, see compose.yaml)
+  storage-dir: ${JIGGLY_STORAGE_DIR:uploads}
