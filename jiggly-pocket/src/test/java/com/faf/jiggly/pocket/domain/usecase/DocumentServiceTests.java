@@ -2,6 +2,7 @@ package com.faf.jiggly.pocket.domain.usecase;
 
 import com.faf.jiggly.pocket.domain.model.Document;
 import com.faf.jiggly.pocket.domain.model.DocumentDraft;
+import com.faf.jiggly.pocket.domain.model.DocumentSummary;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -133,6 +136,20 @@ class DocumentServiceTests {
 
         // THEN
         assertThat(saved).isSameAs(persisted);
+    }
+
+    @Test
+    void listsTheGivenOwnersDocumentsFromTheRepository() {
+        // GIVEN
+        var summary = new DocumentSummary(UUID.randomUUID(), "Tax return", Optional.empty(), Instant.now());
+        when(documentRepository.findByOwner(USER_ID)).thenReturn(List.of(summary));
+
+        // WHEN
+        var list = documentService.listDocuments(USER_ID);
+
+        // THEN
+        assertThat(list).containsExactly(summary);
+        verify(documentRepository).findByOwner(USER_ID);
     }
 
     @Test

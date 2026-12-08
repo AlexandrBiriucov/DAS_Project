@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayOutputStream;
 import java.net.CookieManager;
@@ -17,6 +19,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -254,6 +259,85 @@ class ApiFlowTests {
         var downloaded = get(client, "/files/" + extractId(uploaded));
         assertThat(downloaded.statusCode()).isEqualTo(200);
         assertThat(downloaded.body()).isEqualTo(original);
+    }
+
+    // ---------- list my files (GET /files) ----------
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private static JsonNode json(HttpResponse<byte[]> response) {
+        return JSON.readTree(body(response));
+    }
+
+    private static List<String> titles(JsonNode list) {
+        var titles = new ArrayList<String>();
+        list.forEach(entry -> titles.add(entry.get("title").asString()));
+        return titles;
+    }
+
+    @Test
+    void listRequiresLogin() throws Exception {
+        var response = get(newClient(), "/files");
+
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Not logged in\"}");
+    }
+
+    @Test
+    void newUserGetsAnEmptyList() throws Exception {
+        var response = get(loggedInClient(), "/files");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(body(response)).isEqualTo("[]");
+    }
+
+    @Test
+    void listShowsOnlyMyOwnFilesNewestFirst() throws Exception {
+        var alice = loggedInClient();
+        var bob = loggedInClient();
+        var first = extractId(upload(alice, "first.txt", "1".getBytes()));
+        var bobsFile = extractId(upload(bob, "bobs.txt", "b".getBytes()));
+        var second = extractId(upload(alice, "second.txt", "2".getBytes()));
+        var third = extractId(upload(alice, "third.txt", "3".getBytes()));
+
+        var aliceList = json(get(alice, "/files"));
+        var bobList = json(get(bob, "/files"));
+
+        assertThat(titles(aliceList)).containsExactly("third.txt", "second.txt", "first.txt");
+        assertThat(aliceList.get(0).get("id").asString()).isEqualTo(third);
+        assertThat(aliceList.get(2).get("id").asString()).isEqualTo(first);
+        assertThat(body(get(alice, "/files"))).doesNotContain(bobsFile).doesNotContain("bobs.txt");
+
+        assertThat(titles(bobList)).containsExactly("bobs.txt");
+        assertThat(body(get(bob, "/files"))).doesNotContain(first).doesNotContain(second).doesNotContain(third);
+    }
+
+    @Test
+    void listContainsOnlyIdTitleDescriptionAndCreatedAt() throws Exception {
+        var client = newClient();
+        var email = uniqueEmail();
+        var userId = extractId(register(client, email, PASSWORD));
+        login(client, email, PASSWORD);
+        var withDescription = extractId(upload(client, "a.txt", "data".getBytes(), "my notes", csrfToken(client)));
+        var withoutDescription = extractId(upload(client, "b.txt", "data".getBytes()));
+        var storedName = documentRepository.findById(UUID.fromString(withDescription)).orElseThrow().path();
+
+        var response = get(client, "/files");
+        var list = json(response);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        for (var entry : list) {
+            var fields = new ArrayList<String>();
+            entry.propertyNames().forEach(fields::add);
+            assertThat(fields).containsExactlyInAnyOrder("id", "title", "description", "createdAt");
+            assertThat(Instant.parse(entry.get("createdAt").asString())).isBefore(Instant.now().plusSeconds(1));
+        }
+        // newest first: b.txt (no description) then a.txt; empty description is sent as null
+        assertThat(list.get(0).get("id").asString()).isEqualTo(withoutDescription);
+        assertThat(list.get(0).get("description").isNull()).isTrue();
+        assertThat(list.get(1).get("description").asString()).isEqualTo("my notes");
+        // the stored file name and the owner id never leave the server
+        assertThat(body(response)).doesNotContain(storedName).doesNotContain(userId).doesNotContain("path");
     }
 
     @Test

@@ -1,61 +1,110 @@
-# How to run and test Jiggly (current state: Phase 3, step 3.5 — Postgres + uploads volume, full Docker run)
+# How to run and test Jiggly (current state: Phase 4, step 4.1 — list my files)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
+
+There are two ways to run the app. Both use the same Postgres container and the same database:
+
+| | A. Local (`java -jar`) | B. Full Docker (`docker compose up --build`) |
+|---|---|---|
+| Postgres | `docker compose up -d postgres` | started by compose |
+| App | `java -jar ...` on Windows | `jiggly-pocket` container |
+| URL | `http://localhost:8080` | `http://localhost:8081` |
+| Encrypted files | `C:\DAS_Project\uploads\` | Docker volume `uploads` (`/data/uploads` in the container) |
+| Good for | quick runs while developing | the real setup (non-root user, volumes, only needed variables) |
 
 ## 0. Requirements
 
 ```powershell
 java -version      # must say 25
-docker version     # Docker Desktop must be running (for Postgres and for the tests)
+docker version     # must show a "Server" part: Docker Desktop is running
 ```
-No Maven install needed: the project includes `mvnw.cmd`.
+- **Docker Desktop must be running** for both ways of running *and* for the automated tests.
+- No Maven install needed: the project includes `mvnw.cmd`.
+- Mode B builds inside Docker, so it doesn't even need Java on the machine; mode A and the tests do.
 
-## 1. One-time setup: the `.env` file
+## 1. One-time setup on a new machine: the `.env` file
 
-`.env` holds the encryption key and the Postgres credentials. It is in `.gitignore`, so it is never committed: everyone creates their own.
+`.env` holds the secrets. It is in `.gitignore`, so it is never committed: everyone creates their own.
+It needs **all 4 values**:
+
+| Variable | Value |
+|---|---|
+| `JIGGLY_ENCRYPTION_KEY` | random 32 bytes, base64 (generate below) |
+| `POSTGRES_DB` | `jiggly` (already filled in by the template) |
+| `POSTGRES_USER` | `jiggly` (already filled in by the template) |
+| `POSTGRES_PASSWORD` | a second random value (generate below) |
 
 ```powershell
 cd C:\DAS_Project
 copy .env.example .env
-# generate a secure random key (32 bytes, base64):
+# run this twice: once for the key, once for the password (32 random bytes, base64)
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
-notepad .env       # paste the key after JIGGLY_ENCRYPTION_KEY=  (no spaces, no quotes);
-                   # generate a second value the same way for POSTGRES_PASSWORD=, save
+notepad .env       # paste after JIGGLY_ENCRYPTION_KEY= and POSTGRES_PASSWORD=  (no spaces, no quotes), save
 git status         # .env must NOT appear in the list
 ```
+
+Good to know:
+- `docker compose` checks all 4 values even when you start only Postgres; a missing one stops it with
+  `set ... in .env`.
+- The commands in this file use `-U jiggly -d jiggly`. If you chose other `POSTGRES_USER` / `POSTGRES_DB`
+  values, use yours (and the app's `JIGGLY_DB_URL` in `compose.yaml` ends in the database name).
+- Postgres reads `POSTGRES_PASSWORD` only when its volume is **created** (first start). Changing it in `.env`
+  later breaks the login (see Troubleshooting).
+- Never lose or change `JIGGLY_ENCRYPTION_KEY` once files are uploaded: files encrypted with the old key
+  can't be decrypted any more.
 
 ## 2. Run the automated tests
 
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 62, Failures: 0` (number grows as tests are added).
-The `@SpringBootTest` tests start a temporary Postgres 17 container (Testcontainers), so Docker Desktop
-must be running. It does not touch the compose database.
+Expected: `Tests run: 69, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
+end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
-## 3. Start the app locally
+## 3A. Start the app locally (mode A, port 8080)
 
 The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.
-First start Postgres (only Postgres, in Docker; reachable on `127.0.0.1:5432` only):
+First start only Postgres (in Docker, reachable on `127.0.0.1:5432` only):
 
 ```powershell
 docker compose up -d postgres
-docker compose ps                 # postgres must show "healthy"
+docker compose ps                 # jiggly-postgres must show "(healthy)"
 ```
 
-Then build and start the app. At startup Flyway creates the tables (log: `Successfully applied 1 migration`).
+Then build and start the app (keep this window open):
 
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am package -DskipTests
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
-Wait for `Started JigglyPocketApplication`. App runs at `http://localhost:8080`. Keep this window open.
-(Setting `$env:JIGGLY_ENCRYPTION_KEY` in the terminal still works too, and wins over `.env`.)
+Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
+`Successfully applied 1 migration`; later starts log `Schema "public" is up to date`.
+Stop it with Ctrl+C.
+
+## 3B. Start the full stack in Docker (mode B, port 8081)
+
+```powershell
+docker compose up --build -d
+docker compose ps                 # jiggly-postgres "(healthy)", jiggly-pocket "Up", 0.0.0.0:8081->8080/tcp
+docker compose logs jiggly-pocket | Select-String "Flyway|Schema|Started"
+docker volume ls                  # das_project_postgres-data and das_project_uploads
+```
+The first build downloads Maven dependencies inside Docker and takes a few minutes; later builds are faster.
+The app container waits until Postgres is healthy, then Flyway runs, then the app starts.
+Rebuild after code changes with the same `docker compose up --build -d`.
+
+Check what the container gets and how it runs (no secrets are printed, only names):
+```powershell
+docker compose exec jiggly-pocket id                                  # uid=...(spring): not root
+docker compose exec jiggly-pocket ls -ld /data/uploads                # drwx------ spring spring
+docker compose exec jiggly-pocket sh -c "env | cut -d= -f1 | sort"    # JIGGLY_* and POSTGRES_USER/PASSWORD, no POSTGRES_DB
+```
 
 ## 4. Manual test: prepare test files and a helper
 
-In a **second** PowerShell window, in a scratch folder outside the repo:
+In a **second** PowerShell window, in a scratch folder outside the repo (skip `mkdir` if it already exists):
 
 ```powershell
 mkdir C:\jiggly-test; cd C:\jiggly-test
@@ -63,18 +112,21 @@ mkdir C:\jiggly-test; cd C:\jiggly-test
 '{"email":"bob@test.com","password":"supersecret123"}'   | Set-Content bob.json
 "hello, this is a secret" | Set-Content secret.txt
 
-# reads the current CSRF token from a curl cookie file
+# reads the current CSRF token from a curl cookie file (paste again in every new window)
 function Get-Xsrf($jar) { ((Select-String -Path $jar -Pattern "XSRF-TOKEN").Line -split "`t")[-1] }
 ```
 
-### How CSRF works now
+Sections 5–7 use **8080** (mode A). For mode B, replace `8080` with **8081** and use new cookie file
+names (e.g. `alice-docker.txt`), because cookies are per host and port.
+
+### How CSRF works
 
 Every `POST` (including register and login) needs the CSRF token in the `X-XSRF-TOKEN` header,
 matching the `XSRF-TOKEN` cookie. Without it the answer is `403 {"error":"Forbidden"}`.
 
 - Get a token first: `GET /auth/csrf` (sets the cookie and also returns it in the body).
 - Always use **both** `-b` (send cookies) and `-c` (save new cookies) with the same file, because
-  **login gives a new CSRF token** (and a new session): read it again with `Get-Xsrf` after logging in.
+  **login gives a new CSRF token** (and a new session): `Get-Xsrf` then reads the new one.
 
 ## 5. Register, log in, check session
 
@@ -86,8 +138,9 @@ curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me
 ```
 Expected:
 1. `200`, `{"headerName":"X-XSRF-TOKEN","token":"..."}` and `Set-Cookie: XSRF-TOKEN=...; SameSite=Strict` (no HttpOnly, on purpose).
-2. `201` with the new user id.
-3. `200`, `Set-Cookie: JSESSIONID=...; HttpOnly; SameSite=Strict` and a new `XSRF-TOKEN`.
+2. `201` with the new user id. (`409 {"error":"Email already registered"}` if Alice already exists in the
+   database, e.g. from an earlier run or the other mode: that's fine, just log in.)
+3. `200` with the user id, `Set-Cookie: JSESSIONID=...; HttpOnly; SameSite=Strict` and a new `XSRF-TOKEN`.
 4. `200` with the user id.
 
 Every response also has the security headers: `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
@@ -97,11 +150,25 @@ Every response also has the security headers: `Content-Security-Policy: default-
 
 ```powershell
 curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -F "file=@secret.txt" -F "description=my notes" http://localhost:8080/files/upload
-# copy the "id" from the response:
+# copy the "id" from the response (the document id, not the user id):
 curl.exe -b alice-cookies.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
 type downloaded.txt
 ```
 Expected: `201`, then the original text.
+
+### List my files (`GET /files`)
+
+```powershell
+curl.exe -i -b alice-cookies.txt http://localhost:8080/files
+```
+Expected: `200` and a JSON array of **only the logged-in user's** files, newest first, for example:
+```json
+[{"id":"3f2c…","title":"secret.txt","description":"my notes","createdAt":"2026-12-08T10:15:30.123456Z"}]
+```
+- Exactly four fields per file: `id`, `title`, `description`, `createdAt` (ISO-8601, UTC).
+- `description` is always present; it is `null` when the file was uploaded without one.
+- Never `path` (the stored file name) and never the owner id.
+- A user without files gets `[]`. There is no way to ask for someone else's list: the owner comes from the session.
 
 ## 7. Security checks
 
@@ -112,99 +179,201 @@ Expected: `201`, then the original text.
 | Download without login | `curl.exe -i http://localhost:8080/files/PASTE_ID` | 401 `{"error":"Not logged in"}`, no redirect |
 | Unknown URL without login | `curl.exe -i http://localhost:8080/whatever` | 401 (deny by default) |
 | Other user tries Alice's file | Register + log in Bob (as in step 5, with `bob.json` / `bob-cookies.txt`), then `curl.exe -i -b bob-cookies.txt http://localhost:8080/files/PASTE_ID` | 404 |
-| Wrong password | Change the password in `alice.json`, log in | 401 |
+| List without login | `curl.exe -i http://localhost:8080/files` | 401 `{"error":"Not logged in"}` |
+| Bob lists files | `curl.exe -i -b bob-cookies.txt http://localhost:8080/files` | 200, only Bob's files (`[]` if he has none), never Alice's |
+| Wrong password | Change the password in `alice.json`, log in | 401 `{"error":"Invalid credentials"}` |
 | Invalid input | Register with a 7-character password, or upload with a description over 500 characters | 400 JSON |
 | Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
-| File encrypted on disk | Open the file in `C:\DAS_Project\uploads\` in Notepad | Gibberish, no "hello" |
+| File encrypted on disk (mode A) | Open the newest file in `C:\DAS_Project\uploads\` in Notepad | Gibberish, no "hello" |
+| File encrypted on disk (mode B) | `docker compose exec jiggly-pocket sh -c "ls /data/uploads; grep -l hello /data/uploads/* || echo no-plaintext"` | UUID names, then `no-plaintext` |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
 
 ## 8. Look at the database
 
+Works in both modes (Postgres is the same container):
+
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "\dt"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
+docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`.
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway version `1`, `init`, `t`.
 
-### Users survive a restart
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select id, email, password_hash from users;"
+docker compose exec postgres psql -U jiggly -d jiggly -c "select id, user_id, title, path from documents;"
+```
+Expected: lowercase emails; `password_hash` starting with `$2a$10$` (BCrypt, 60 characters), never the password;
+each document's `user_id` is its owner's id, `path` is the random UUID name of the encrypted file.
 
-1. Register and log in Alice (step 5).
-2. Stop the app (Ctrl+C in its window) and start it again with the same `java -jar` command.
-3. Log in again (fresh cookie file, because the old session is gone):
+## 9. Data survives restarts and rebuilds
+
+### Mode A: app restart
+
+1. Register/log in Alice, upload `secret.txt` (steps 5–6), copy the document id.
+2. Stop the app (Ctrl+C) and start it again with the same `java -jar` command.
+3. Log in again with a **fresh** cookie file (the old session is gone: sessions are in memory) and download:
    ```powershell
    curl.exe -s -c alice2.txt http://localhost:8080/auth/csrf
    curl.exe -i -b alice2.txt -c alice2.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice2.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/login
-   ```
-   Expected: `200` with the same user id as before the restart.
-4. Look at the row:
-   ```powershell
-   docker compose exec postgres psql -U jiggly -d jiggly -c "select id, email, password_hash from users;"
-   ```
-   Expected: lowercase email, and `password_hash` starting with `$2a$10$` (BCrypt, 60 characters), never the password.
-
-### Files survive a restart
-
-1. Logged in as Alice, upload `secret.txt` (step 6) and copy the `id` from the response.
-2. Restart the app, log in again with a fresh cookie file (as above, `alice2.txt`).
-3. Download it again:
-   ```powershell
    curl.exe -b alice2.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
    type downloaded.txt
    ```
-   Expected: the original text. Bob (or any other user) still gets `404` for this id.
-4. Look at the rows:
-   ```powershell
-   docker compose exec postgres psql -U jiggly -d jiggly -c "select id, user_id, title, path from documents;"
-   ```
-   Expected: `user_id` is Alice's id, `title` is `secret.txt`, `path` is the random UUID name of the
-   encrypted file in `uploads\` (same name on disk, content unreadable).
+   Expected: login `200` with the same user id as before; the original text.
 
-## 9. Full stack in Docker (port 8081)
+### Mode B: containers removed and recreated
 
-Both containers: Postgres and the app. The app waits until Postgres is healthy, runs Flyway, and is
-reachable on `http://localhost:8081` (port 8080 inside the container).
-
-```powershell
-docker compose up --build -d
-docker compose ps          # jiggly-postgres "healthy", jiggly-pocket "Up"
-docker compose logs jiggly-pocket | Select-String "Flyway|Schema|Started"
-docker volume ls           # das_project_postgres-data and das_project_uploads
-```
-
-Then run steps 4–6 against **8081** instead of 8080 (use new cookie files, e.g. `alice-docker.txt`).
-
-### Files survive a container rebuild
-
-1. Upload a file on 8081 and copy its id.
-2. Stop and remove the containers, keep the volumes (no `-v`!), start again:
+1. On **8081**, log in Alice and upload `secret.txt`, copy the document id.
+2. Remove the containers but **keep the volumes** (no `-v`), then start again:
    ```powershell
    docker compose down
    docker compose up -d
    ```
-3. Log in again (fresh cookie file) and download the same id: `200` and the original content.
+3. Wait for `Started` (`docker compose logs jiggly-pocket`), log in again with a fresh cookie file on 8081
+   (as in mode A, step 3, with `8081`) and download the same id: `200` and the original content.
 
-`docker compose down -v` would also delete both volumes: all users, records and files are gone.
+`docker compose down -v` (with `-v`) also deletes both volumes: all users, records and encrypted files are gone.
 
 ### Local run vs Docker: separate upload folders
 
-Local `java -jar` writes encrypted files to `C:\DAS_Project\uploads\`; the Docker app writes to the
-`uploads` volume (`/data/uploads` inside the container). Both use the **same** Postgres database.
-So a file uploaded in one mode is listed in the database but its encrypted file is not visible to the
-other mode: downloading it there gives `404 {"error":"Not found"}` (never a 500).
+Both modes use the **same** database, but mode A writes encrypted files to `C:\DAS_Project\uploads\` and
+mode B to the `uploads` volume. A file uploaded in one mode has a database row, but its encrypted file is
+not visible to the other mode: downloading it there gives `404 {"error":"Not found"}` (never a 500).
+Users work in both modes.
+
+## 10. Stop everything
+
+```powershell
+# mode A: Ctrl+C in the app window, then:
+docker compose stop postgres
+# mode B:
+docker compose down        # removes containers, keeps the data (volumes)
+```
+
+## 11. Postman
+
+Import `postman/Jiggly.postman_collection.json` (Postman: **Import** → pick the file). `{{base}}` is
+`http://localhost:8081` (mode B); change it in the collection's **Variables** tab to `http://localhost:8080` for mode A.
+A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST sends it.
+Run the folders top to bottom; each request has a test on the expected status (see the **Test Results** tab).
+
+| Folder | Requests | Expected |
+|---|---|---|
+| 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
+| 2. Alice: files | Upload file (pick a file in Body) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt` |
+| 3. Security demos | 400, 415, 403, 404, logout 204, then 401, 401 | as in each request's name |
+| 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → **Demo: Bob lists files -> only his own** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}` |
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| Tests fail with `Could not find a valid Docker environment` | Docker Desktop isn't running. Start it, wait until it says "running", run the tests again. |
+| `docker compose ...` says `set JIGGLY_ENCRYPTION_KEY in .env` (or another variable) | `.env` is missing that value, or you're not in `C:\DAS_Project`. See section 1. |
+| Mode A: `Connection to localhost:5432 refused` | Postgres isn't running: `docker compose up -d postgres`. |
+| `password authentication failed for user "jiggly"` | `POSTGRES_PASSWORD` in `.env` differs from the one the volume was created with. Put the old one back, or (deletes all data!) `docker compose down -v` and start again. |
+| `Port 8080 was already in use` / port 8081 busy | Another app (or a second copy of Jiggly) is running. Stop it, or stop the other mode. |
+| Every POST gives `403 Forbidden` | The CSRF header is empty: run `Get-Xsrf alice-cookies.txt`; if it prints nothing, get a token first (`/auth/csrf`) or paste the `Get-Xsrf` function into this window. |
+| Download gives 404 for your own file | Uploaded in the other mode (separate upload folders, section 9), or wrong id (use the document id from the upload response). |
+| psql prints `>>` or does nothing | The command was cut off; copy the whole line, ending with the closing `"`. |
 
 ## Input limits
 
-| Field                 |   Rule |
+| Field | Rule |
 |---|---|
-| email           | valid format, max 254 characters |
-| password        | 8–128 characters **and** at most 72 bytes (BCrypt limit; 72 ASCII characters) |
-| description           | max 500 characters |
-| file name (title)     | max 255 characters |
+| email | valid format, max 254 characters |
+| password | 8–128 characters **and** at most 72 bytes (BCrypt limit; 72 ASCII characters) |
+| description | max 500 characters |
+| file name (title) | max 255 characters |
 
 ## Known limitations (current state)
 
-- Sessions are still in memory: after an app restart everyone has to log in again (accounts and files are kept).
-- Local runs and Docker runs share the database but not the upload folder (see section 9).
+- Sessions are in memory: after an app restart everyone has to log in again (accounts and files are kept).
+- Local runs and Docker runs share the database but not the upload folder (section 9).
 - The app connects as the database owner (`POSTGRES_USER`); a separate low-privilege role would be extra hardening.
+- The database volume is not encrypted (emails, hashes, file names readable on the Docker host; file contents are encrypted).
+- Plain HTTP, and port 8081 is published on all network interfaces, until Phase 6 (nginx + HTTPS).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+1. Start Postgres and the app (--build rebuilds the code, -d runs in the background)
+
+cd C:\DAS_Project; docker compose up --build -d
+2. Go to your test folder (alice.json and secret.txt are already there)
+
+cd C:\jiggly-test
+3. Define the helper that reads the CSRF token from a cookie file
+
+function Get-Xsrf($jar) { ((Select-String -Path $jar -Pattern "XSRF-TOKEN").Line -split "`t")[-1] }
+4. Get a CSRF token, saved in a.txt → 200
+
+curl.exe -i -c a.txt http://localhost:8081/auth/csrf
+5. Register Alice → 201, or 409 if she already exists (fine)
+
+curl.exe -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8081/auth/register
+6. Log in → 200, plus a session cookie and a new CSRF token
+
+curl.exe -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8081/auth/login
+7. Upload a file → 201 and an id; copy it
+
+curl.exe -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -F "file=@secret.txt" http://localhost:8081/files/upload
+8. Download it (replace PASTE_ID) → hello, this is a secret
+
+curl.exe -b a.txt http://localhost:8081/files/PASTE_ID
+9. Check the protection
+
+Without the login cookie → 401
+
+curl.exe -i http://localhost:8081/files/PASTE_ID
+Logged in, but without the CSRF header → 403
+
+curl.exe -i -b a.txt -F "file=@secret.txt" http://localhost:8081/files/upload
+10. Check that data survives: remove the containers, keep the volumes, start again
+
+cd C:\DAS_Project; docker compose down; docker compose up -d; cd C:\jiggly-test
+
+
+
+
+
+docker compose exec jiggly-pocket ls -l /data/uploads
+
+
+
+docker compose exec jiggly-pocket cat /data/uploads/PASTE_NAME

@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import com.faf.jiggly.pocket.domain.model.Document;
+import com.faf.jiggly.pocket.domain.model.DocumentSummary;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import org.springframework.stereotype.Component;
 
@@ -30,5 +31,14 @@ public class DocumentConverter {
                 entity.getTitle(),
                 entity.getPath(),
                 Optional.ofNullable(entity.getDescription()));
+    }
+
+    /** For lists: only what the owner may see, no path and no owner id. Needs a row loaded from the database (created_at). */
+    public DocumentSummary toSummary(DocumentJpaEntity entity) {
+        return new DocumentSummary(
+                entity.getId(),
+                entity.getTitle(),
+                Optional.ofNullable(entity.getDescription()),
+                entity.getCreatedAt());
     }
 }

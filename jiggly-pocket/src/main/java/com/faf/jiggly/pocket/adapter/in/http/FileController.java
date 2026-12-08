@@ -25,6 +25,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.NoSuchFileException;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,6 +48,20 @@ public class FileController {
         this.documentService = documentService;
         this.fileStore = fileStore;
         this.fileValidator = fileValidator;
+    }
+
+    /**
+     * One entry of GET /files. Only these four fields are ever sent: never {@code path} (the stored
+     * file name) or the owner id. {@code description} is always present, {@code null} when there is none.
+     */
+    public record FileListItem(String id, String title, String description, Instant createdAt) {}
+
+    /** The logged-in user's files, newest first. The owner comes from the session, never from the request. */
+    @GetMapping
+    public List<FileListItem> list(@AuthenticationPrincipal AuthenticatedUser user) {
+        return documentService.listDocuments(user.userId()).stream()
+                .map(d -> new FileListItem(d.id().toString(), d.title(), d.description().orElse(null), d.createdAt()))
+                .toList();
     }
 
     @PostMapping("/upload")

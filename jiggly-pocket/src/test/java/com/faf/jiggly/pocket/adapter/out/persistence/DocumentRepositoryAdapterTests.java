@@ -2,6 +2,7 @@ package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import com.faf.jiggly.pocket.TestcontainersConfiguration;
 import com.faf.jiggly.pocket.domain.model.Document;
+import com.faf.jiggly.pocket.domain.model.DocumentSummary;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
@@ -99,6 +100,28 @@ class DocumentRepositoryAdapterTests {
         assertThat(documentRepository.findById(first.id())).isEmpty();
         assertThat(documentRepository.findById(second.id())).isEmpty();
         assertThat(documentRepository.findById(otherUsersDocument.id())).isPresent();   // only the owner's rows
+    }
+
+    @Test
+    void findByOwnerReturnsOnlyTheOwnersDocumentsNewestFirst() {
+        var owner = existingUser();
+        var older = document(owner, Optional.of("older"));
+        var newer = document(owner, Optional.empty());
+        documentRepository.save(older);
+        documentRepository.save(document(existingUser(), Optional.empty()));   // someone else's
+        documentRepository.save(newer);
+
+        var list = documentRepository.findByOwner(owner);
+
+        assertThat(list).extracting(DocumentSummary::id).containsExactly(newer.id(), older.id());
+        assertThat(list.get(0).description()).isEmpty();
+        assertThat(list.get(1).description()).contains("older");
+        assertThat(list.get(0).createdAt()).isAfterOrEqualTo(list.get(1).createdAt());   // set by the database
+    }
+
+    @Test
+    void findByOwnerWithoutDocumentsIsEmpty() {
+        assertThat(documentRepository.findByOwner(existingUser())).isEmpty();
     }
 
     private UserId existingUser() {

@@ -2,9 +2,12 @@ package com.faf.jiggly.pocket.domain.usecase;
 
 import com.faf.jiggly.pocket.domain.model.Document;
 import com.faf.jiggly.pocket.domain.model.DocumentDraft;
+import com.faf.jiggly.pocket.domain.model.DocumentSummary;
+import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.Optional;
 @Service
@@ -25,6 +28,11 @@ public class DocumentService {
 
     public Optional<Document> findById(UUID id) {
         return documentRepository.findById(id);
+    }
+
+    /** The owner's files, newest first. The caller passes the logged-in user, never an id from the request. */
+    public List<DocumentSummary> listDocuments(UserId owner) {
+        return documentRepository.findByOwner(owner);
     }
 
     private Document toDocument(DocumentDraft document, String path) {
