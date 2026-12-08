@@ -14,4 +14,7 @@ public interface DocumentRepository {
 
     /** All documents of this owner, newest first. Empty list if they have none. */
     List<DocumentSummary> findByOwner(UserId owner);
+
+    /** Deletes the row (committed when this returns). Does nothing if there is no such row. */
+    void deleteById(UUID id);
 }

@@ -124,6 +124,27 @@ class DocumentRepositoryAdapterTests {
         assertThat(documentRepository.findByOwner(existingUser())).isEmpty();
     }
 
+    @Test
+    void deleteByIdRemovesOnlyThatRow() {
+        var owner = existingUser();
+        var deleted = document(owner, Optional.empty());
+        var kept = document(owner, Optional.empty());
+        documentRepository.save(deleted);
+        documentRepository.save(kept);
+
+        documentRepository.deleteById(deleted.id());
+
+        assertThat(documentRepository.findById(deleted.id())).isEmpty();
+        assertThat(documentRepository.findById(kept.id())).isPresent();
+        assertThat(jdbc.queryForObject("select count(*) from documents where id = ?", Integer.class, deleted.id()))
+                .isZero();
+    }
+
+    @Test
+    void deleteByIdOfUnknownIdDoesNothing() {
+        documentRepository.deleteById(UUID.randomUUID());   // no exception
+    }
+
     private UserId existingUser() {
         var id = UserId.of(UUID.randomUUID());
         userRepository.save(new User(id, "user-" + id.asString() + "@test.com", HASH));

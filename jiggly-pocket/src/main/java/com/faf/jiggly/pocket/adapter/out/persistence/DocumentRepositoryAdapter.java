@@ -37,6 +37,12 @@ public class DocumentRepositoryAdapter implements DocumentRepository {
         return jpa.findById(id).map(converter::toDomain);
     }
 
+    /** Spring Data's deleteById runs in its own transaction, so the row is gone (committed) when this returns. */
+    @Override
+    public void deleteById(UUID id) {
+        jpa.deleteById(id);
+    }
+
     @Override
     public List<DocumentSummary> findByOwner(UserId owner) {
         return jpa.findByUserIdOrderByCreatedAtDescIdDesc(owner.id()).stream()

@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Jiggly",
-    "description": "Requests for the Jiggly file vault. Run 'Get CSRF token' first. The collection script saves the XSRF-TOKEN cookie into {{xsrf}} after every response, and every POST sends it in the X-XSRF-TOKEN header. Change {{base}} to http://localhost:8080 for a local java -jar run.",
+    "description": "Requests for the Jiggly file vault. Run 'Get CSRF token' first. The collection script saves the XSRF-TOKEN cookie into {{xsrf}} after every response, and every POST and DELETE sends it in the X-XSRF-TOKEN header. Change {{base}} to http://localhost:8080 for a local java -jar run.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -462,6 +462,41 @@
           ]
         },
         {
+          "name": "Demo: delete without CSRF header -> 403",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}"
+              ]
+            },
+            "description": "Alice is logged in, but the X-XSRF-TOKEN header is disabled (unchecked) on purpose: a forged DELETE from another site. The file is not deleted."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: logout",
           "request": {
             "method": "POST",
@@ -725,6 +760,244 @@
                   "pm.test(\"Alice's file is not in Bob's list\", () => {",
                   "  const ids = pm.response.json().map(f => f.id);",
                   "  pm.expect(ids).to.not.include(pm.collectionVariables.get('fileId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: Bob deletes Alice's file -> 404",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}"
+              ]
+            },
+            "description": "{{fileId}} is Alice's file. Bob is logged in and sends a valid CSRF token, but the owner check answers 404, exactly like a file that does not exist. Alice's file is not deleted (see folder 5)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Alice: delete her file",
+      "item": [
+        {
+          "name": "Get CSRF token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/csrf",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "csrf"
+              ]
+            },
+            "description": "Sets the XSRF-TOKEN cookie. Always run this first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Alice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/login",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Log Alice in again: after folder 4 the session belongs to Bob.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{aliceEmail}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download file (still there after Bob's delete)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}"
+              ]
+            },
+            "description": "Bob's DELETE in folder 4 got 404 and changed nothing: Alice can still download her file."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete file",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}"
+              ]
+            },
+            "description": "Deletes Alice's file: first the database row, then the encrypted file. 204 with no body."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: download after delete -> 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}"
+              ]
+            },
+            "description": "The row is gone, so the file is gone: same 404 as any unknown id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my files (deleted file is gone)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/files",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files"
+              ]
+            },
+            "description": "The deleted file is no longer in Alice's list."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Deleted file is not in the list', () => {",
+                  "  pm.expect(pm.response.json().map(f => f.id)).to.not.include(pm.collectionVariables.get('fileId'));",
                   "});"
                 ]
               }

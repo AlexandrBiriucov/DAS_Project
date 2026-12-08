@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 4, step 4.1 — list my files)
+# How to run and test Jiggly (current state: Phase 4, step 4.2 — list and delete my files)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -59,7 +59,7 @@ Good to know:
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 69, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 81, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -121,7 +121,7 @@ names (e.g. `alice-docker.txt`), because cookies are per host and port.
 
 ### How CSRF works
 
-Every `POST` (including register and login) needs the CSRF token in the `X-XSRF-TOKEN` header,
+Every `POST` and `DELETE` (including register and login) needs the CSRF token in the `X-XSRF-TOKEN` header,
 matching the `XSRF-TOKEN` cookie. Without it the answer is `403 {"error":"Forbidden"}`.
 
 - Get a token first: `GET /auth/csrf` (sets the cookie and also returns it in the body).
@@ -170,6 +170,22 @@ Expected: `200` and a JSON array of **only the logged-in user's** files, newest 
 - Never `path` (the stored file name) and never the owner id.
 - A user without files gets `[]`. There is no way to ask for someone else's list: the owner comes from the session.
 
+### Delete my file (`DELETE /files/{id}`)
+
+```powershell
+curl.exe -i -X DELETE -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/files/PASTE_ID
+curl.exe -i -b alice-cookies.txt http://localhost:8080/files/PASTE_ID
+curl.exe -i -b alice-cookies.txt http://localhost:8080/files
+```
+Expected: `204` with no body; then download `404 {"error":"Not found"}`; the file is no longer in the list.
+- Deletes the database row **first** (committed), **then** the encrypted file. Once the row is gone the file is
+  gone for everyone; if removing the encrypted file fails afterwards, only an unreadable file that nothing
+  points to is left (logged with the document id only). If the encrypted file was already missing, the row is
+  still deleted (`204`).
+- "Not found", "not yours" and an invalid id all give the same `404 {"error":"Not found"}`, like download.
+- The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
+  `docker compose exec jiggly-pocket ls /data/uploads`.
+
 ## 7. Security checks
 
 | Test | Command | Expected |
@@ -181,6 +197,9 @@ Expected: `200` and a JSON array of **only the logged-in user's** files, newest 
 | Other user tries Alice's file | Register + log in Bob (as in step 5, with `bob.json` / `bob-cookies.txt`), then `curl.exe -i -b bob-cookies.txt http://localhost:8080/files/PASTE_ID` | 404 |
 | List without login | `curl.exe -i http://localhost:8080/files` | 401 `{"error":"Not logged in"}` |
 | Bob lists files | `curl.exe -i -b bob-cookies.txt http://localhost:8080/files` | 200, only Bob's files (`[]` if he has none), never Alice's |
+| Bob deletes Alice's file | `curl.exe -i -X DELETE -b bob-cookies.txt -c bob-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf bob-cookies.txt)" http://localhost:8080/files/PASTE_ID` | 404 `{"error":"Not found"}`; Alice can still download it |
+| Delete without CSRF token (logged in) | `curl.exe -i -X DELETE -b alice-cookies.txt http://localhost:8080/files/PASTE_ID` | 403 `{"error":"Forbidden"}`, file not deleted |
+| Delete without login | first `curl.exe -s -c anon.txt http://localhost:8080/auth/csrf`, then `curl.exe -i -X DELETE -b anon.txt -H "X-XSRF-TOKEN: $(Get-Xsrf anon.txt)" http://localhost:8080/files/PASTE_ID` | 401 `{"error":"Not logged in"}` |
 | Wrong password | Change the password in `alice.json`, log in | 401 `{"error":"Invalid credentials"}` |
 | Invalid input | Register with a 7-character password, or upload with a description over 500 characters | 400 JSON |
 | Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
@@ -256,15 +275,16 @@ docker compose down        # removes containers, keeps the data (volumes)
 
 Import `postman/Jiggly.postman_collection.json` (Postman: **Import** → pick the file). `{{base}}` is
 `http://localhost:8081` (mode B); change it in the collection's **Variables** tab to `http://localhost:8080` for mode A.
-A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST sends it.
-Run the folders top to bottom; each request has a test on the expected status (see the **Test Results** tab).
+A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST and DELETE sends it.
+Run the folders top to bottom (Postman has one cookie jar, so one session at a time); each request has a test on the expected status (see the **Test Results** tab).
 
 | Folder | Requests | Expected |
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
 | 2. Alice: files | Upload file (pick a file in Body) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt` |
-| 3. Security demos | 400, 415, 403, 404, logout 204, then 401, 401 | as in each request's name |
-| 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → **Demo: Bob lists files -> only his own** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}` |
+| 3. Security demos | 400, 415, 403, 404, **delete without CSRF 403**, logout 204, then 401, 401 | as in each request's name |
+| 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
+| 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
 
 ## Troubleshooting
 

@@ -52,9 +52,9 @@ public class EncryptedFileStore implements FileStorage {
     }
 
     @Override
-    public void delete(String storedName) {
+    public boolean delete(String storedName) {
         try {
-            Files.deleteIfExists(pathOf(storedName));
+            return Files.deleteIfExists(pathOf(storedName));
         } catch (IOException e) {
             throw new UncheckedIOException("Could not delete file", e);
         }

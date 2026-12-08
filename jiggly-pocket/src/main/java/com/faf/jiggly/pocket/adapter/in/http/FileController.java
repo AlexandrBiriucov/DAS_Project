@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -129,6 +130,24 @@ public class FileController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(document.get().title(), StandardCharsets.UTF_8).build().toString())
                 .body(bytes);
+    }
+
+    /**
+     * Deletes one of the logged-in user's files (row and encrypted file, see DocumentService).
+     * CSRF-protected like every non-GET request. "Not found", "not yours" and an invalid id all give
+     * the same 404 as download, so nobody can probe for other users' ids.
+     */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> delete(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
+        UUID documentId;
+        try {
+            documentId = UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            return notFound();
+        }
+        return documentService.deleteDocument(user.userId(), documentId)
+                ? ResponseEntity.noContent().build()   // 204, no body
+                : notFound();
     }
 
     private static ResponseEntity<Map<String, String>> notFound() {

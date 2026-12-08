@@ -340,6 +340,104 @@ class ApiFlowTests {
         assertThat(body(response)).doesNotContain(storedName).doesNotContain(userId).doesNotContain("path");
     }
 
+    // ---------- delete my file (DELETE /files/{id}) ----------
+
+    /** csrfToken == null sends no X-XSRF-TOKEN header at all. */
+    private HttpResponse<byte[]> delete(HttpClient client, String path, String csrfToken) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create(url(path))).DELETE();
+        if (csrfToken != null) {
+            builder.header("X-XSRF-TOKEN", csrfToken);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private Path storedFile(String documentId) {
+        var storedName = documentRepository.findById(UUID.fromString(documentId)).orElseThrow().path();
+        return Path.of("target/test-uploads", storedName);
+    }
+
+    @Test
+    void ownerDeletesFileRowAndEncryptedFileAreGone() throws Exception {
+        var client = loggedInClient();
+        var id = extractId(upload(client, "bye.txt", "data".getBytes()));
+        var file = storedFile(id);
+        assertThat(file).exists();
+
+        var response = delete(client, "/files/" + id, csrfToken(client));
+
+        assertThat(response.statusCode()).isEqualTo(204);
+        assertThat(response.body()).isEmpty();
+        assertThat(get(client, "/files/" + id).statusCode()).isEqualTo(404);
+        assertThat(body(get(client, "/files"))).isEqualTo("[]");
+        assertThat(documentRepository.findById(UUID.fromString(id))).isEmpty();   // row gone
+        assertThat(file).doesNotExist();                                           // encrypted file gone
+    }
+
+    @Test
+    void otherUserCannotDeleteMyFile() throws Exception {
+        var alice = loggedInClient();
+        var bob = loggedInClient();
+        var original = "alice's data".getBytes(StandardCharsets.UTF_8);
+        var id = extractId(upload(alice, "private.txt", original));
+
+        var response = delete(bob, "/files/" + id, csrfToken(bob));
+
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Not found\"}");   // same as a file that doesn't exist
+        assertThat(storedFile(id)).exists();
+        var download = get(alice, "/files/" + id);
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.body()).isEqualTo(original);
+    }
+
+    @Test
+    void deletingUnknownOrInvalidIdGives404() throws Exception {
+        var client = loggedInClient();
+
+        var unknown = delete(client, "/files/" + UUID.randomUUID(), csrfToken(client));
+        var invalid = delete(client, "/files/not-a-uuid", csrfToken(client));
+
+        assertThat(unknown.statusCode()).isEqualTo(404);
+        assertThat(body(unknown)).isEqualTo("{\"error\":\"Not found\"}");
+        assertThat(invalid.statusCode()).isEqualTo(404);
+        assertThat(body(invalid)).isEqualTo("{\"error\":\"Not found\"}");
+    }
+
+    @Test
+    void deleteWithoutCsrfTokenIsRejected() throws Exception {
+        var client = loggedInClient();
+        var id = extractId(upload(client, "keep.txt", "data".getBytes()));
+
+        var response = delete(client, "/files/" + id, null);
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Forbidden\"}");
+        assertThat(storedFile(id)).exists();
+        assertThat(get(client, "/files/" + id).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void deleteRequiresLogin() throws Exception {
+        var anonymous = newClient();   // has a CSRF token, but no session
+
+        var response = delete(anonymous, "/files/" + UUID.randomUUID(), csrfToken(anonymous));
+
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Not logged in\"}");
+    }
+
+    @Test
+    void deleteStillRemovesTheRowWhenTheEncryptedFileIsAlreadyMissing() throws Exception {
+        var client = loggedInClient();
+        var id = extractId(upload(client, "half-gone.txt", "data".getBytes()));
+        Files.delete(storedFile(id));
+
+        var response = delete(client, "/files/" + id, csrfToken(client));
+
+        assertThat(response.statusCode()).isEqualTo(204);
+        assertThat(documentRepository.findById(UUID.fromString(id))).isEmpty();
+    }
+
     @Test
     void recordWithoutEncryptedFileGives404NotA500() throws Exception {
         // e.g. a record created by a local run, whose file is in the local uploads folder, not in the Docker volume

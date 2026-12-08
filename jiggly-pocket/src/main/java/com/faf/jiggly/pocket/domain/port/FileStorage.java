@@ -8,6 +8,9 @@ public interface FileStorage {
 
     byte[] read(String storedName);
 
-    /** Removes the stored file; does nothing if it is already gone. */
-    void delete(String storedName);
+    /**
+     * Removes the stored file. Returns {@code false} (and does nothing) if it was already gone.
+     * Throws {@link java.io.UncheckedIOException} if it exists but cannot be removed.
+     */
+    boolean delete(String storedName);
 }
