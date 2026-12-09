@@ -38,4 +38,3 @@ build/
 ### Local secrets and data ###
 .env
 uploads/
-CLAUDE.md
