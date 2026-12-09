@@ -398,6 +398,95 @@
           ]
         },
         {
+          "name": "Demo: null byte in email -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/login",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Found by the OWASP ZAP active scan (T14). \\u0000 in JSON is the NUL byte; Postgres refuses it in text columns, which used to give a 500. Now control characters (U+0000-U+001F, U+007F) in email, file name and description are rejected with 400 before anything reaches the database.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"alice\\u0000@test.com\",\n  \"password\": \"supersecret123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: broken upload -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "multipart/form-data; boundary=xyz"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/files/upload",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "upload"
+              ]
+            },
+            "description": "Found by the OWASP ZAP active scan (T14). The body claims to be multipart but the closing boundary never comes (\"Stream ended unexpectedly\"). This used to give a 500; now every MultipartException is a 400 {\"error\":\"Bad request\"}. Needs Alice logged in (otherwise 401).",
+            "body": {
+              "mode": "raw",
+              "raw": "--xyz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nda"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: POST without CSRF header -> 403",
           "request": {
             "method": "POST",

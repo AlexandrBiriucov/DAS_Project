@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -45,6 +46,7 @@ public class AuthController {
             @NotBlank(message = "Email is required")
             @Email(message = "Invalid email")
             @Size(max = 254, message = "Email must be at most 254 characters")
+            @Pattern(regexp = InputRules.NO_CONTROL_CHARS, message = "Email must not contain control characters")
             String email,
 
             @NotNull(message = "Password is required")
@@ -54,6 +56,7 @@ public class AuthController {
     public record LoginRequest(
             @NotBlank(message = "Email and password required")
             @Size(max = 254, message = "Email must be at most 254 characters")
+            @Pattern(regexp = InputRules.NO_CONTROL_CHARS, message = "Email must not contain control characters")
             String email,
 
             @NotBlank(message = "Email and password required")

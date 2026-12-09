@@ -438,6 +438,156 @@ class ApiFlowTests {
         assertThat(documentRepository.findById(UUID.fromString(id))).isEmpty();
     }
 
+    // ---------- malformed input found by the OWASP ZAP active scan: 400, never 500 ----------
+
+    private static final String NUL = String.valueOf((char) 0);
+
+    /** POST with the client's CSRF token; contentType == null sends no Content-Type header. */
+    private HttpResponse<byte[]> postRaw(HttpClient client, String path, String contentType, byte[] body) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create(url(path)))
+                .header("X-XSRF-TOKEN", csrfToken(client))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        if (contentType != null) {
+            builder.header("Content-Type", contentType);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private static void assertShortJsonError(HttpResponse<byte[]> response, int status) {
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(body(response)).startsWith("{\"error\":\"").doesNotContain("Exception").doesNotContain("at com.");
+    }
+
+    @Test
+    void registerWithNulByteInEmailGives400() throws Exception {
+        // JSON "\u0000" is the NUL byte; Postgres refuses it in text columns, so it must never get that far
+        var response = postJson(newClient(), "/auth/register",
+                "{\"email\":\"a\\u0000b@test.com\",\"password\":\"" + PASSWORD + "\"}");
+
+        assertShortJsonError(response, 400);
+    }
+
+    @Test
+    void loginWithNulByteInEmailGives400() throws Exception {
+        var response = postJson(newClient(), "/auth/login",
+                "{\"email\":\"a\\u0000b@test.com\",\"password\":\"" + PASSWORD + "\"}");
+
+        assertShortJsonError(response, 400);
+    }
+
+    @Test
+    void otherControlCharactersInEmailGive400() throws Exception {
+        for (var control : List.of("\\u0001", "\\u001f", "\\u007f", "\\n", "\\t")) {
+            var response = postJson(newClient(), "/auth/register",
+                    "{\"email\":\"a" + control + "b@test.com\",\"password\":\"" + PASSWORD + "\"}");
+            assertThat(response.statusCode()).as("email with " + control).isEqualTo(400);
+        }
+    }
+
+    @Test
+    void uploadWithNulByteInFileNameGives400() throws Exception {
+        var response = upload(loggedInClient(), "evil" + NUL + ".txt", "data".getBytes());
+
+        assertShortJsonError(response, 400);
+    }
+
+    @Test
+    void uploadWithOtherControlCharacterInFileNameGives400() throws Exception {
+        var response = upload(loggedInClient(), "evil" + (char) 1 + ".txt", "data".getBytes());
+
+        assertShortJsonError(response, 400);
+    }
+
+    @Test
+    void uploadWithQuoteInFileNameGives400() throws Exception {
+        // filename="a"b.txt" : the quote ends the header value early, so the part header is malformed
+        var response = upload(loggedInClient(), "a\"b.txt", "data".getBytes());
+
+        assertShortJsonError(response, 400);
+    }
+
+    @Test
+    void uploadWithControlCharacterInDescriptionGives400() throws Exception {
+        var client = loggedInClient();
+
+        var nul = upload(client, "a.txt", "data".getBytes(), "note" + NUL, csrfToken(client));
+        var other = upload(client, "a.txt", "data".getBytes(), "note" + (char) 27, csrfToken(client));
+
+        assertShortJsonError(nul, 400);
+        assertShortJsonError(other, 400);
+        assertThat(body(get(client, "/files"))).isEqualTo("[]");   // nothing was stored
+    }
+
+    @Test
+    void malformedMultipartBodyGives400() throws Exception {
+        var client = loggedInClient();
+
+        var garbage = postRaw(client, "/files/upload", "multipart/form-data; boundary=xyz",
+                "this is not multipart at all".getBytes(StandardCharsets.UTF_8));
+        var truncated = postRaw(client, "/files/upload", "multipart/form-data; boundary=xyz",
+                ("--xyz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nda")
+                        .getBytes(StandardCharsets.UTF_8));   // the closing boundary never comes
+
+        assertShortJsonError(garbage, 400);
+        assertShortJsonError(truncated, 400);
+    }
+
+    @Test
+    void uploadThatIsNotMultipartGives400() throws Exception {
+        var client = loggedInClient();
+
+        var json = postRaw(client, "/files/upload", "application/json", "{\"file\":\"x\"}".getBytes());
+        var noContentType = postRaw(client, "/files/upload", null, new byte[0]);
+
+        assertShortJsonError(json, 400);
+        assertShortJsonError(noContentType, 400);
+    }
+
+    @Test
+    void uploadWithoutFilePartGives400() throws Exception {
+        var client = loggedInClient();
+        var body = "--xyz\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nno file\r\n--xyz--\r\n";
+
+        var response = postRaw(client, "/files/upload", "multipart/form-data; boundary=xyz",
+                body.getBytes(StandardCharsets.UTF_8));
+
+        assertShortJsonError(response, 400);
+    }
+
+    // ---------- deterministic validation errors (ZAP SQL injection false positive) ----------
+
+    @Test
+    void sameInvalidRequestAlwaysGivesSameResponse() throws Exception {
+        // the exact request ZAP sent: two errors at once (bad email AND too-short password)
+        var json = "{\"email\":\"short@test.com AND 1=2 --\",\"password\":\"1234567\"}";
+        var bodies = new java.util.HashSet<String>();
+
+        for (int i = 0; i < 20; i++) {
+            var response = postJson(newClient(), "/auth/register", json);
+            assertThat(response.statusCode()).isEqualTo(400);
+            bodies.add(body(response));
+        }
+
+        // fixed order: email is checked before password
+        assertThat(bodies).containsExactly("{\"error\":\"Invalid email\"}");
+    }
+
+    @Test
+    void uploadWithSeveralDescriptionErrorsAlwaysGivesSameResponse() throws Exception {
+        var client = loggedInClient();
+        var description = "x".repeat(501) + (char) 1;   // too long AND a control character
+        var bodies = new java.util.HashSet<String>();
+
+        for (int i = 0; i < 10; i++) {
+            var response = upload(client, "a.txt", "data".getBytes(), description, csrfToken(client));
+            assertThat(response.statusCode()).isEqualTo(400);
+            bodies.add(body(response));
+        }
+
+        // fixed order: length (Size) before format (Pattern)
+        assertThat(bodies).containsExactly("{\"error\":\"Description must be at most 500 characters\"}");
+    }
+
     @Test
     void recordWithoutEncryptedFileGives404NotA500() throws Exception {
         // e.g. a record created by a local run, whose file is in the local uploads folder, not in the Docker volume

@@ -4,6 +4,7 @@ import com.faf.jiggly.pocket.domain.model.DocumentDraft;
 import com.faf.jiggly.pocket.domain.port.FileStorage;
 import com.faf.jiggly.pocket.domain.usecase.DocumentService;
 import com.faf.jiggly.pocket.domain.usecase.FileValidator;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,11 +71,17 @@ public class FileController {
                                     @RequestParam("file") MultipartFile file,
                                     @RequestParam(value = "description", required = false)
                                     @Size(max = 500, message = "Description must be at most 500 characters")
+                                    @Pattern(regexp = InputRules.NO_CONTROL_CHARS,
+                                            message = "Description must not contain control characters")
                                     String description) throws IOException {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "File is empty"));
         }
 
+        if (InputRules.isUnsafeFileName(file.getOriginalFilename())) {
+            // e.g. a NUL byte (Postgres would refuse it) or a quote (breaks the header): reject before anything is stored
+            return ResponseEntity.badRequest().body(Map.of("error", "File name must not contain control characters or quotes"));
+        }
         var title = cleanFilename(file.getOriginalFilename());
         if (title.length() > MAX_TITLE_LENGTH) {
             // checked before anything is stored, so a too-long name can't leave an orphaned encrypted file
