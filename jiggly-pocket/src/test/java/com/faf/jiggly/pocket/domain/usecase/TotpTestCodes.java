@@ -16,6 +16,14 @@ public final class TotpTestCodes {
         return codeAtStep(base32Secret, currentStep());
     }
 
+    /**
+     * The code for the NEXT 30-second step (the server accepts it: ±1 step of drift). Used for a second code
+     * right after confirm, so it is always a newer step than the one confirm stored (replay protection).
+     */
+    public static String nextCode(String base32Secret) {
+        return codeAtStep(base32Secret, currentStep() + 1);
+    }
+
     /** A well-formed 6-digit code that is wrong for the previous, current and next step. */
     public static String wrongCode(String base32Secret) {
         var step = currentStep();

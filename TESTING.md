@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 2FA, step 2FA.2 — turn 2FA on: setup and confirm)
+# How to run and test Jiggly (current state: Phase 2FA, step 2FA.3 — log in with 2FA: password, then code)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -59,7 +59,7 @@ Good to know:
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 147, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 155, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -211,8 +211,32 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_ena
 ```
 Expected for Alice: `totp_enabled = t`, `totp_secret` is Base64 gibberish (encrypted), never the secret the app shows.
 
-Note (until step 2FA.3): login does **not** ask for the code yet. To start over, turn it off by hand:
+To start over (until the `disable` endpoint in 2FA.4), turn it off by hand:
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set totp_enabled = false, totp_secret = null, totp_pending_secret = null, totp_last_step = null where email = 'alice@test.com';"`
+
+### 2FA: log in with a code (`POST /auth/login`, then `POST /auth/2fa/verify`)
+
+With 2FA on for Alice (previous section), log in again with a fresh cookie file:
+
+```powershell
+curl.exe -s -c alice2fa.txt http://localhost:8080/auth/csrf
+curl.exe -i -b alice2fa.txt -c alice2fa.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice2fa.txt)" --data-binary "@alice.json" http://localhost:8080/auth/login
+curl.exe -i -b alice2fa.txt http://localhost:8080/auth/me
+```
+Expected: `200 {"twoFactorRequired":true}` (no `id`: not logged in yet), then `/auth/me` gives `401`.
+Put the code the app shows **now** into `code.json` and send it within 30 seconds:
+
+```powershell
+'{"code":"123456"}' | Set-Content code.json
+curl.exe -i -b alice2fa.txt -c alice2fa.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice2fa.txt)" --data-binary "@code.json" http://localhost:8080/auth/2fa/verify
+curl.exe -i -b alice2fa.txt http://localhost:8080/auth/me
+```
+Expected: `200 {"id":"..."}` with a new `JSESSIONID` and a new `XSRF-TOKEN` cookie, then `/auth/me` gives `200`.
+A wrong code gives `401 {"error":"Invalid code"}` (still logged out); verify without the password step gives
+`401 {"error":"Log in first"}`. Users without 2FA log in exactly as before (`200 {"id":"..."}`).
+
+Note (until step 2FA.4): no limit on wrong codes yet, the pending login doesn't expire yet, and the same code
+could be used twice.
 
 ## 7. Security checks
 
@@ -233,6 +257,8 @@ Note (until step 2FA.3): login does **not** ask for the code yet. To start over,
 | Several validation errors at once | Register with `{"email":"short@test.com AND 1=2 --","password":"1234567"}` several times | always 400 `{"error":"Invalid email"}` (fields checked in a fixed order: email, password, description) |
 | 2FA endpoints without login | `curl.exe -s -c anon.txt http://localhost:8080/auth/csrf`, then `curl.exe -i -X POST -b anon.txt -H "X-XSRF-TOKEN: $(Get-Xsrf anon.txt)" http://localhost:8080/auth/2fa/setup` | 401 `{"error":"Not logged in"}` |
 | 2FA setup without CSRF token (logged in) | `curl.exe -i -X POST -b alice-cookies.txt http://localhost:8080/auth/2fa/setup` | 403, no pending secret created |
+| 2FA: protected endpoints after the password step | log in a 2FA user, then `curl.exe -i -b alice2fa.txt http://localhost:8080/files` | 401: the password alone is not a login |
+| 2FA: code without password step | fresh cookie file + CSRF token, then `POST /auth/2fa/verify` with a valid code | 401 `{"error":"Log in first"}` |
 | Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
 | NUL byte in email (ZAP T14) | `'{"email":"a\u0000b@test.com","password":"supersecret123"}' \| Set-Content nul.json`, then `curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" --data-binary "@nul.json" http://localhost:8080/auth/login` (same for `/auth/register`) | 400 `{"error":"Email must not contain control characters"}`, never 500; app log: one `WARN Client error 400 ...` line, no stack trace, no email |
 | Broken multipart upload (ZAP T14) | `curl.exe -i -b alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: multipart/form-data; boundary=xyz" --data-binary "garbage" http://localhost:8080/files/upload` | 400 `{"error":"Bad request"}`, never 500 |

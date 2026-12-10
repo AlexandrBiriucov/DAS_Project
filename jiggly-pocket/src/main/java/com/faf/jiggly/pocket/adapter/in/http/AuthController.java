@@ -12,12 +12,9 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
-import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,16 +30,16 @@ import java.util.Map;
 public class AuthController {
     private final UserService userService;
     private final TwoFactorService twoFactorService;
-    private final SecurityContextRepository securityContextRepository;
+    private final SessionLogin sessionLogin;
     private final CsrfTokenRepository csrfTokenRepository;
 
     public AuthController(UserService userService,
                           TwoFactorService twoFactorService,
-                          SecurityContextRepository securityContextRepository,
+                          SessionLogin sessionLogin,
                           CsrfTokenRepository csrfTokenRepository) {
         this.userService = userService;
         this.twoFactorService = twoFactorService;
-        this.securityContextRepository = securityContextRepository;
+        this.sessionLogin = sessionLogin;
         this.csrfTokenRepository = csrfTokenRepository;
     }
 
@@ -103,28 +100,17 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid credentials"));
         }
 
-        // session fixation: throw away any session from before the login, start a fresh one
-        var oldSession = httpRequest.getSession(false);
-        if (oldSession != null) {
-            oldSession.invalidate();
+        var userId = user.get().id().asString();
+        if (user.get().twoFactor().enabled()) {
+            // Password OK, but a code is still needed: NOT logged in yet. Only reached after the password
+            // check, so a wrong password gives the same 401 for users with and without 2FA.
+            sessionLogin.startPendingTwoFactor(userId, httpRequest, httpResponse);
+            return ResponseEntity.ok(Map.of("twoFactorRequired", true));
         }
 
-
-        
-        var principal = new AuthenticatedUser(user.get().id().asString());
-
-        var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, AuthorityUtils.createAuthorityList("ROLE_USER"));
-        var context = SecurityContextHolder.createEmptyContext();
-        
-        context.setAuthentication(authentication);
-        SecurityContextHolder.setContext(context);
-        securityContextRepository.saveContext(context, httpRequest, httpResponse);   // stored in the new session
-
-        // new CSRF token after login, so a token known before login is useless afterwards
-        csrfTokenRepository.saveToken(csrfTokenRepository.generateToken(httpRequest), httpRequest, httpResponse);
-
-        return ResponseEntity.ok(Map.of("id", principal.id()));
+        // new session (session fixation), user in the security context, new CSRF token
+        sessionLogin.logIn(userId, httpRequest, httpResponse);
+        return ResponseEntity.ok(Map.of("id", userId));
     }
 
     @PostMapping("/logout")

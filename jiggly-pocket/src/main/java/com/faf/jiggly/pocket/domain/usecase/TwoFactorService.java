@@ -70,6 +70,28 @@ public class TwoFactorService {
         LOG.info("2FA enabled for user {}", userId.asString());
     }
 
+    /**
+     * The code step of a 2FA login: true if the code matches the user's active secret. The matched time step
+     * is stored (replay protection: from 2FA.4 an older or equal step is refused). A user whose 2FA is off
+     * (e.g. disabled meanwhile) never passes here.
+     */
+    public boolean verifyLogin(UserId userId, String code) {
+        var user = load(userId);
+        var twoFactor = user.twoFactor();
+        if (!twoFactor.enabled()) {
+            return false;
+        }
+        var step = totpService.verify(decrypt(twoFactor.encryptedSecret().orElseThrow()), code);
+        if (step.isEmpty()) {
+            LOG.info("2FA login: wrong code for user {}", userId.asString());
+            return false;
+        }
+        userRepository.updateTwoFactor(userId, new TwoFactor(twoFactor.encryptedSecret(), true,
+                twoFactor.encryptedPendingSecret(), OptionalLong.of(step.getAsLong())));
+        LOG.info("2FA login: code accepted for user {}", userId.asString());
+        return true;
+    }
+
     public boolean isEnabled(UserId userId) {
         return load(userId).twoFactor().enabled();
     }

@@ -26,7 +26,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 2FA.2: POST /auth/2fa/setup, POST /auth/2fa/confirm and "twoFactorEnabled" in GET /auth/me, over real HTTP.
+ * 2FA over real HTTP. 2FA.2: POST /auth/2fa/setup, POST /auth/2fa/confirm, "twoFactorEnabled" in GET /auth/me.
+ * 2FA.3: login with 2FA ({"twoFactorRequired": true}) and POST /auth/2fa/verify.
  * The test plays the authenticator app with {@link TotpTestCodes}.
  */
 @SpringBootTest(
@@ -228,6 +229,138 @@ class TwoFactorApiTests {
         assertThat(jdbc.queryForObject("select totp_pending_secret from users where email = ?", String.class, email)).isNull();
     }
 
+    // ---------- login with 2FA (2FA.3) ----------
+
+    @Test
+    void loginWithout2faIsUnchanged() throws Exception {
+        var email = uniqueEmail();
+        var client = newClient();
+        var credentials = credentials(email);
+        var id = json(post(client, "/auth/register", credentials), 201).get("id").asString();
+
+        var response = post(client, "/auth/login", credentials);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(body(response)).isEqualTo("{\"id\":\"" + id + "\"}");   // exactly as before 2FA
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void passwordStepWith2faDoesNotLogIn() throws Exception {
+        var email = uniqueEmail();
+        var client = loggedInClient(email);
+        enable2fa(client);
+
+        // the same client logs in again: its old (logged-in) session must not survive the password step
+        var response = post(client, "/auth/login", credentials(email));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(body(response)).isEqualTo("{\"twoFactorRequired\":true}");   // no id: not logged in
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
+        assertThat(get(client, "/files").statusCode()).isEqualTo(401);
+        assertThat(post(client, "/auth/2fa/setup", "").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void correctCodeLogsInWithNewSessionAndNewCsrfToken() throws Exception {
+        var email = uniqueEmail();
+        var setupClient = loggedInClient(email);
+        var secret = enable2fa(setupClient);
+        var id = json(get(setupClient, "/auth/me")).get("id").asString();
+
+        var client = newClient();
+        assertThat(body(post(client, "/auth/login", credentials(email)))).contains("twoFactorRequired");
+        var pendingSession = cookie(client, "JSESSIONID");
+        var pendingCsrf = cookie(client, "XSRF-TOKEN");
+
+        var response = post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(body(response)).isEqualTo("{\"id\":\"" + id + "\"}");   // same answer as a normal login
+        var me = json(get(client, "/auth/me"));
+        assertThat(me.get("id").asString()).isEqualTo(id);
+        assertThat(me.get("twoFactorEnabled").asBoolean()).isTrue();
+        assertThat(json(get(client, "/files")).isArray()).isTrue();
+        // session fixation: a new session id after the code step, the pending one is dead
+        assertThat(cookie(client, "JSESSIONID")).isNotNull().isNotEqualTo(pendingSession);
+        assertThat(get(withCookies(pendingSession, null), "/auth/me").statusCode()).isEqualTo(401);
+        // new CSRF token after the code step: the old one no longer works
+        assertThat(cookie(client, "XSRF-TOKEN")).isNotNull().isNotEqualTo(pendingCsrf);
+        var withOldToken = postWithToken(client, "/auth/logout", "", pendingCsrf);
+        assertThat(withOldToken.statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void wrongCodeGives401AndStaysLoggedOut() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        var response = post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.wrongCode(secret)));
+
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Invalid code\"}");
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
+        // the pending login is still there: the right code works afterwards (attempt limit comes in 2FA.4)
+        assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret))).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void verifyWithoutPasswordStepGives401() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var attacker = newClient();   // knows a valid code (e.g. shoulder surfing), but not the password
+
+        var response = post(attacker, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Log in first\"}");
+        assertThat(get(attacker, "/auth/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void verifyNeedsCsrfToken() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        var response = postWithoutCsrf(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void malformedCodeAtVerifyGives400() throws Exception {
+        var email = uniqueEmail();
+        enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        var response = post(client, "/auth/2fa/verify", codeJson("12ab56"));
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Code must be exactly 6 digits\"}");
+    }
+
+    @Test
+    void wrongPasswordLooksTheSameWithAndWithout2fa() throws Exception {
+        var with2fa = uniqueEmail();
+        enable2fa(loggedInClient(with2fa));
+        var without2fa = uniqueEmail();
+        loggedInClient(without2fa);
+
+        var a = post(newClient(), "/auth/login", "{\"email\":\"" + with2fa + "\",\"password\":\"wrong-password\"}");
+        var b = post(newClient(), "/auth/login", "{\"email\":\"" + without2fa + "\",\"password\":\"wrong-password\"}");
+
+        // nothing reveals that the first account has 2FA before the password is right
+        assertThat(a.statusCode()).isEqualTo(401);
+        assertThat(b.statusCode()).isEqualTo(401);
+        assertThat(body(a)).isEqualTo(body(b)).isEqualTo("{\"error\":\"Invalid credentials\"}");
+    }
+
     // ---------- helpers ----------
 
     private String setupSecret(HttpClient client) throws Exception {
@@ -236,9 +369,50 @@ class TwoFactorApiTests {
         return json(response).get("secret").asString();
     }
 
-    private void enable2fa(HttpClient client) throws Exception {
+    /** Turns 2FA on for the client's user and returns the secret (what the authenticator app holds). */
+    private String enable2fa(HttpClient client) throws Exception {
         var secret = setupSecret(client);
         assertThat(post(client, "/auth/2fa/confirm", codeJson(TotpTestCodes.currentCode(secret))).statusCode()).isEqualTo(204);
+        return secret;
+    }
+
+    private static String credentials(String email) {
+        return "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}";
+    }
+
+    private static String cookie(HttpClient client, String name) {
+        var cookies = (CookieManager) client.cookieHandler().orElseThrow();
+        return cookies.getCookieStore().getCookies().stream()
+                .filter(c -> c.getName().equals(name) && !c.getValue().isEmpty())
+                .map(HttpCookie::getValue)
+                .findFirst().orElse(null);
+    }
+
+    /** A new client that only has the given cookies (e.g. a stolen old session id). */
+    private HttpClient withCookies(String sessionId, String xsrf) {
+        var manager = new CookieManager();
+        var uri = URI.create(url("/"));
+        if (sessionId != null) {
+            var session = new HttpCookie("JSESSIONID", sessionId);
+            session.setPath("/");
+            manager.getCookieStore().add(uri, session);
+        }
+        if (xsrf != null) {
+            var token = new HttpCookie("XSRF-TOKEN", xsrf);
+            token.setPath("/");
+            manager.getCookieStore().add(uri, token);
+        }
+        return HttpClient.newBuilder().cookieHandler(manager).build();
+    }
+
+    /** POST with an explicitly chosen X-XSRF-TOKEN header (e.g. an outdated token). */
+    private HttpResponse<byte[]> postWithToken(HttpClient client, String path, String json, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(url(path)))
+                .header("Content-Type", "application/json")
+                .header("X-XSRF-TOKEN", token)
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private static String codeJson(String code) {
@@ -310,7 +484,11 @@ class TwoFactorApiTests {
     }
 
     private static JsonNode json(HttpResponse<byte[]> response) {
-        assertThat(response.statusCode()).as(body(response)).isEqualTo(200);
+        return json(response, 200);
+    }
+
+    private static JsonNode json(HttpResponse<byte[]> response, int status) {
+        assertThat(response.statusCode()).as(body(response)).isEqualTo(status);
         return JSON.readTree(response.body());
     }
 
