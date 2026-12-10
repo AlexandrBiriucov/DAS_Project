@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 2FA, step 2FA.4 — attempt limit, expiry, replay protection, disable)
+# How to run and test Jiggly (current state: Phase 2FA done — optional TOTP two-factor login)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -186,6 +186,35 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 - The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
   `docker compose exec jiggly-pocket ls /data/uploads`.
 
+### 2FA: the authenticator app (read this first)
+
+2FA (two-factor authentication) = password **plus** a 6-digit code from a phone app. The code is TOTP (RFC 6238):
+app and server share one secret, and both compute `HMAC-SHA1(secret, seconds since 1970 / 30)` → 6 digits.
+Nothing is sent to the phone; a new code appears every 30 seconds.
+
+1. Install an app: Google Authenticator, Microsoft Authenticator or Aegis (Android, open source).
+2. `POST /auth/2fa/setup` (below, or Postman folder 6) answers with `secret` and `otpauthUrl`.
+3. Add it to the app, one of:
+   - **Type the key (simplest):** app → **+** → **Enter a setup key** → any account name (e.g. `Jiggly alice`),
+     key = the 32-character `secret`, type **Time based**.
+   - **QR code, made on your own PC** (needs the Python package `qrcode`, downloaded by pip from PyPI):
+     ```powershell
+     python -m pip install "qrcode[pil]"
+     python -c "import qrcode,sys; qrcode.make(sys.argv[1]).save('totp-qr.png')" "PASTE_THE_otpauthUrl_HERE"
+     start totp-qr.png
+     ```
+     Scan it with the app (**+** → **Scan a QR code**), then `Remove-Item totp-qr.png` (it contains the secret).
+   - **Never** paste the secret or the `otpauthUrl` into an online QR-code website: whoever runs it could make
+     Alice's codes forever.
+4. `POST /auth/2fa/confirm` with the code the app shows **now** turns 2FA on.
+
+Good to know:
+- A code is valid for about 90 seconds (the server accepts the previous, current and next 30-second step).
+- **Each code works only once** (replay protection): after confirm or a login, wait for the next code.
+- `401 Invalid code` with a fresh code: the phone's clock is off (turn on automatic time) or the code ran out
+  while typing (use the next one).
+- After `disable`, delete the Jiggly entry in the app: the next setup creates a new secret.
+
 ### 2FA: turn it on (`POST /auth/2fa/setup`, `POST /auth/2fa/confirm`)
 
 Needs Alice logged in (step 5) and an authenticator app on your phone (Google/Microsoft Authenticator, Aegis).
@@ -371,6 +400,27 @@ Run the folders top to bottom (Postman has one cookie jar, so one session at a t
 | 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401 | as in each request's name |
 | 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
 | 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
+| 6. 2FA (Carol) | see below | as in each request's name |
+
+**Folder 6: 2FA demo.** Its own user Carol (`{{carolEmail}}`), so Alice and Bob keep logging in without a code.
+It needs an authenticator app (see "2FA: the authenticator app"). Run it **by hand**, one request at a time:
+every request that sends `{{totpCode}}` says "BEFORE SENDING": open the collection's **Variables** tab, put the
+code the app shows into `totpCode` (Current value), **Save**, then Send.
+
+1. Get CSRF token → Register Carol (201 or 409) → Login Carol → **2FA setup**: the Test Results show
+   `Secret for the app: ...` (also saved in `{{totpSecret}}`); add it to the app.
+2. Demo: confirm with wrong code -> 400 → Demo: code with letters -> 400 → **2FA confirm** (code 1) → Who am I
+   (`twoFactorEnabled: true`, no secret in the response) → Demo: setup when 2FA is on -> 409.
+3. Logout → Get CSRF token → Login Carol (password step: `{"twoFactorRequired":true}`) → Demo: Who am I after
+   password only -> 401 → Demo: verify with wrong code -> 401 → **2FA verify** (wait for code 2) → Who am I (200).
+4. Logout → Get CSRF token → Login (password step) → **Demo: replayed code -> 401** (leave `totpCode` as it is) →
+   Demo: wrong code until the limit (click Send 4 times) → **Demo: right code after 5 wrong codes -> 401**
+   (code 3: `{"error":"Log in first"}`).
+5. Get CSRF token → Login (password step) → 2FA verify (code 3 still works: it was refused above, not used) →
+   Demo: disable with wrong password -> 401 → **2FA disable** (wait for code 4) → Who am I (`twoFactorEnabled: false`).
+
+Then the folder can run again. If a run stopped half-way and "Login Carol" answers `{"twoFactorRequired":true}`,
+do step 5 first (or reset Carol with the SQL command in "2FA: turn it on", with `carol@test.com`).
 
 ## Troubleshooting
 

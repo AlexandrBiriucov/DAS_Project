@@ -23,7 +23,7 @@ change should keep (or add) the tests that prove it.
 - Tests: JUnit 5 + Testcontainers. All `@SpringBootTest` tests import `TestcontainersConfiguration` (Postgres 17, `@ServiceConnection`), so **Docker Desktop must be running to run the tests**.
 - Run tests: `mvn -pl jiggly-pocket -am test` (Windows: `.\mvnw.cmd -pl jiggly-pocket -am test`)
 - How to run and test by hand (local `java -jar` + compose Postgres, or full `docker compose up --build`): see `TESTING.md`
-- Postman: the collection `postman/Jiggly.postman_collection.json` (variables `base`, `xsrf`, `fileId`; a collection script copies the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, every non-GET request sends `X-XSRF-TOKEN: {{xsrf}}`). When an endpoint is added or changed, add or update its request there too, including a "Demo: ..." request for each security check (expected status in the name, a `pm.test` on the status code). Used for presentations and to feed requests through OWASP ZAP.
+- Postman: the collection `postman/Jiggly.postman_collection.json` (variables `base`, `xsrf`, `fileId`, and for the 2FA folder `carolEmail`, `totpCode` (typed by hand from an authenticator app), `totpSecret`, `wrongCount`; a collection script copies the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, every non-GET request sends `X-XSRF-TOKEN: {{xsrf}}`). When an endpoint is added or changed, add or update its request there too, including a "Demo: ..." request for each security check (expected status in the name, a `pm.test` on the status code). Used for presentations and to feed requests through OWASP ZAP.
 - Secrets in `.env` (never committed; template `.env.example`): `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
 
 ## Structure (hexagonal / ports and adapters) — keep it this way
@@ -61,6 +61,15 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 - Postgres published only on loopback (`127.0.0.1:5432`): local `java -jar` can connect, other machines can't. The app container reaches it by service name `postgres`.
 - Containers get only the variables they need, listed one by one in `compose.yaml` (no `env_file`): the app gets `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `JIGGLY_DB_URL`, `JIGGLY_STORAGE_DIR`; Postgres never gets the encryption key.
 - The app container runs as the non-root user `spring`; the uploads volume (`/data/uploads`) is owned by `spring` with mode 700.
+- 2FA (TOTP, RFC 6238), optional per user; users without 2FA log in exactly as before:
+  - Codes: SHA-1, 6 digits, 30-second steps, ±1 step of drift, constant-time comparison, only the time from the `Clock` bean. Input: exactly 6 ASCII digits (`@Pattern [0-9]{6}`), anything else → 400.
+  - Secret: 160 bits from `SecureRandom`, stored only encrypted (`EncryptionService`, AES-256-GCM, Base64 in `users.totp_secret` / `totp_pending_secret`); returned once by `setup` (with `Cache-Control: no-store`), never logged, never in an error or any other response.
+  - Turning on is two steps (`setup` → pending, `confirm` with a code → on), so a user can't lock themselves out with a typo.
+  - Login: password OK + 2FA on → only a "pending 2FA" marker in a new session (`PendingTwoFactorLogin`), security context empty, everything protected stays 401. The code step (`/auth/2fa/verify`) does a full login like a normal one (new session id, new CSRF token). Sessions are only ever started by `SessionLogin`.
+  - Brute force: 5 wrong codes per password step, then the marker is removed; the marker expires after 5 minutes. Checked under a per-session lock, so parallel requests can't get more guesses.
+  - Replay: each code works once. `totp_last_step` is updated by one atomic parameterized `update ... where totp_last_step is null or totp_last_step < :step` (also for `confirm` and `disable`); confirm never lowers it.
+  - `disable` needs the session, CSRF, the password and a new code; one message for a wrong password or code; removes both secrets.
+  - Nothing reveals whether a user has 2FA before the password was verified (wrong password → the same 401 for everyone).
 
 ## Plan
 1. **Cleanup** — DONE
@@ -70,7 +79,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 5. **Frontend**: plain HTML/JS in `static/` (login, register, my files); render user data with `textContent`, never `innerHTML`; send CSRF token. The CSP (`default-src 'self'`) blocks inline JavaScript: no `<script>` blocks inside HTML, no `onclick=` attributes, no inline styles — all JS in separate `.js` files using `addEventListener`, all CSS in `.css` files. Do not loosen the CSP (no `'unsafe-inline'`).
 6. **HTTPS**: nginx container with self-signed cert, HTTP→HTTPS redirect, HSTS, cookie `secure: true`, only nginx exposed
 7. **Hardening**: login rate limiting, audit log, stricter email validation (see Known limitations), README
-- **2FA (current, on branch `feature/2fa`)**: optional TOTP two-factor authentication, see "Phase 2FA" below. The frontend (Phase 5) is built in parallel by a teammate; keep the API contract below stable.
+- **2FA** — DONE (branch `feature/2fa`): optional TOTP two-factor authentication, see "Phase 2FA" below. The frontend (Phase 5) is built in parallel by a teammate against "API contract for the frontend" below; keep it stable.
 Later/optional: MinIO storage adapter (implements `FileStorage`), file sharing, change password.
 
 ## Phase 4 (features) — DONE
@@ -81,33 +90,45 @@ Later/optional: MinIO storage adapter (implements `FileStorage`), file sharing, 
 
 OWASP ZAP: the Postman collection is sent through ZAP as a proxy (ZAP on port 8090, because the app uses 8080/8081), then an active scan. Findings are in "Threat model notes" below.
 
-## Phase 2FA (two-factor authentication, TOTP) — current, branch `feature/2fa`
-Optional per user. Users who never enable 2FA must keep working exactly as before: same endpoints, same responses, all existing tests unchanged. Work step by step as in "How to work"; stay on branch `feature/2fa` (don't switch branches, don't commit).
-
-TOTP = RFC 6238 (authenticator apps: Google/Microsoft Authenticator, Aegis): SHA-1, 6 digits, 30-second steps, accept ±1 step of clock drift, compare codes in constant time. Inject a `java.time.Clock` bean so tests can use a fixed time.
-
-API contract (shared with the frontend — don't change it without telling the user):
-- `POST /auth/login` (public, CSRF): password OK and 2FA off → `200 {"id": ...}` exactly as now. Password OK and 2FA on → `200 {"twoFactorRequired": true}`; the user is NOT logged in yet: the session only holds a "pending 2FA" marker (user id + attempt counter + expiry), the `SecurityContext` stays empty, every protected endpoint still returns 401. Wrong password → 401 as now.
-- `POST /auth/2fa/verify` (public, CSRF, needs the pending marker) body `{"code":"123456"}` → `200 {"id": ...}`, full login exactly like a normal login (new session id, new CSRF token, user in the security context). Wrong code → 401 `{"error":"Invalid code"}`. No pending marker, expired (5 minutes) or too many attempts (5) → 401 and the pending marker is removed (log in again).
-- `POST /auth/2fa/setup` (logged in, CSRF) → `200 {"otpauthUrl":"otpauth://totp/Jiggly:<email>?secret=<BASE32>&issuer=Jiggly&algorithm=SHA1&digits=6&period=30","secret":"<BASE32>"}`. Generates a new random secret (160 bits, `SecureRandom`), stores it encrypted as pending; 2FA is NOT on yet. Calling it again replaces the pending secret. Already enabled → 409.
-- `POST /auth/2fa/confirm` (logged in, CSRF) body `{"code":"123456"}` → 204, 2FA is now on. Wrong code → 400 `{"error":"Invalid code"}`; nothing pending → 400.
-- `POST /auth/2fa/disable` (logged in, CSRF) body `{"password":"...","code":"123456"}` → 204, secret removed. Wrong password or code → 401.
-- `GET /auth/me` → also returns `"twoFactorEnabled": true|false` (the only change to an existing response; the frontend may use it).
-
-Security rules for 2FA:
-- The TOTP secret is stored encrypted with the existing `EncryptionService` (AES-256-GCM), never in plain text; it is returned only once, by `setup`; never logged, never in error messages, never in any other response.
-- Codes: exactly 6 digits (validation → 400 for anything else, incl. control characters); constant-time comparison; replay protection: store the last accepted time step per user and reject a code whose step is not newer (the same code can't be used twice).
-- Brute force: max 5 wrong codes per pending login, then the pending marker is discarded; pending login expires after 5 minutes.
-- Enabling, confirming and disabling need an authenticated session and CSRF; disabling also needs the password and a valid code.
-- Errors never reveal whether a user has 2FA before the password was verified.
+## Phase 2FA (two-factor authentication, TOTP) — DONE, branch `feature/2fa`
+Optional per user; users who never enable 2FA keep working exactly as before (all pre-2FA tests unchanged). The rules are in "Security rules" above, the endpoints in "API contract for the frontend" below.
 
 Steps:
 - 2FA.1 — DONE. Flyway `V2__add_totp.sql` (never edit `V1`): add to `users` nullable `totp_secret` (encrypted, Base64 text), `totp_enabled boolean not null default false`, nullable `totp_pending_secret` (encrypted), nullable `totp_last_step bigint`. Update the user entity, domain model and adapter (existing users: 2FA off). Domain `TotpService`: generate secret (Base32), build the otpauth URL, verify a code (±1 step, constant time, returns the matched step). Unit tests with the RFC 6238 test vectors (SHA-1, 6 digits) and for wrong / expired / drifted codes. No endpoint changes. (Done: columns `varchar(255)`/`boolean`/`bigint`, CHECK constraints `users_totp_enabled_needs_secret` and `users_totp_last_step_not_negative`; domain record `TwoFactor` (Optional encrypted secrets, `off()` for existing users); `TotpService.verify` returns the matched step as `OptionalLong`, accepts only exactly 6 ASCII digits; `UserRepository` has no update method yet, add it in 2FA.2.)
 - 2FA.2 — DONE. `setup` and `confirm` endpoints, `twoFactorEnabled` in `/auth/me`. Tests: setup returns a URL with a Base32 secret; confirm with a correct code enables; wrong code → 400; setup when already enabled → 409; the secret in the database is encrypted (not equal to the Base32 value); all endpoints 401 without login and 403 without CSRF. (Done: `UserRepository.findById` + `updateTwoFactor` (changes only the 2FA columns); secrets stored as Base64(IV + AES-GCM ciphertext of the Base32 text); `confirm` stores the matched step in `totp_last_step`; code format via `@Pattern [0-9]{6}` on `CodeRequest` ("Code must be exactly 6 digits" / "Code is required"); nothing pending → 400 `{"error":"No 2FA setup in progress"}`; already on → 409 `{"error":"2FA is already enabled"}`; logs only "2FA setup started/enabled for user <id>". Until 2FA.3 login does not ask for the code yet. Postman requests come in 2FA.5.)
 - 2FA.3 — DONE. login with 2FA (`twoFactorRequired`) and `POST /auth/2fa/verify`. Tests: users without 2FA log in exactly as before (all existing tests pass unchanged); with 2FA, after the password step `/auth/me` and `/files` are 401; correct code → logged in, new session id and new CSRF token; wrong code → 401. (Done: `SessionLogin` shared by `/auth/login` and `/auth/2fa/verify`; the password step also gets a new session and CSRF token, and drops any earlier login; verify without marker → 401 `{"error":"Log in first"}`; `TwoFactorService.verifyLogin` stores the matched step but does not refuse old steps yet; the marker's attempt counter and expiry are stored but not enforced yet (2FA.4).)
 - 2FA.4 — DONE. hardening: 5-attempt limit, 5-minute expiry, replay protection (same code twice → 401), `disable` endpoint. Tests for each. (Done: attempts and expiry checked under a per-session lock (`WebUtils.getSessionMutex`), so parallel guesses in one session still count; the 5th wrong code removes the marker, then every try gives 401 `{"error":"Log in first"}` (same message for missing, expired, used up); replay protection by one atomic parameterized JPQL `update ... where totp_last_step is null or totp_last_step < :step` (`UserRepository.acceptTimeStepIfNewer`), also for the confirm code and for disable; confirm never lowers the stored step. `disable` checks password (`UserService.passwordMatches`) and code before changing anything, a code is spent only if the password was right, one message `{"error":"Invalid password or code"}` (401); 2FA off → 409 `{"error":"2FA is not enabled"}`; disable removes both secrets, keeps `totp_last_step`. Tests move time with a `@Primary` movable `Clock` in `TwoFactorApiTests`.)
-- 2FA.5 — Postman (folder "2FA": setup, confirm, login with code, verify, disable, plus "Demo: ..." requests for wrong code, replayed code and too many attempts; the code is typed by hand from an authenticator app, use a `{{totpCode}}` variable), `TESTING.md` (how to set up an authenticator app and test 2FA by hand), this file (move the 2FA rules into "Security rules", mark the phase done), and a section for the frontend teammate with the API contract above. Then the user scans the new endpoints with OWASP ZAP.
+- 2FA.5 — DONE. Postman (folder "2FA": setup, confirm, login with code, verify, disable, plus "Demo: ..." requests for wrong code, replayed code and too many attempts; the code is typed by hand from an authenticator app, use a `{{totpCode}}` variable), `TESTING.md` (how to set up an authenticator app and test 2FA by hand), this file (move the 2FA rules into "Security rules", mark the phase done), and a section for the frontend teammate with the API contract above. Then the user scans the new endpoints with OWASP ZAP. (Done: Postman folder "6. 2FA (Carol)", 28 requests, own demo user Carol (`{{carolEmail}}`) so folders 1–5 stay code-free, collection variables `carolEmail`, `totpCode`, `totpSecret`, `wrongCount`; run by hand, every `{{totpCode}}` request says "BEFORE SENDING"; ends with 2FA off so it can run again. TESTING.md: "2FA: the authenticator app" guide (typed key or a QR code made locally with Python `qrcode`, never an online QR site) and the folder 6 walkthrough. Next: OWASP ZAP scan of the 2FA endpoints.)
 - Optional 2FA.6 — recovery codes (10 one-time codes, shown once, stored as BCrypt hashes), only if the user asks.
+
+## API contract for the frontend
+For the frontend teammate (Phase 5). Don't change it without telling the user. All bodies are JSON; every error is `{"error": "..."}` with a fixed message (never a stack trace). The frontend lives in `static/` on the same origin, so cookies are sent automatically.
+
+CSRF (needed for every POST and DELETE, including register and login):
+- Call `GET /auth/csrf` once at start (public). It sets the `XSRF-TOKEN` cookie (readable by JS) and returns `{"headerName":"X-XSRF-TOKEN","token":"..."}`.
+- Send the cookie's current value in the `X-XSRF-TOKEN` header. Read the cookie again before every request: it changes on login, on the 2FA password step, on verify, and is removed on logout (then call `/auth/csrf` again).
+- Missing or wrong token → 403 `{"error":"Forbidden"}`. Not logged in → 401 `{"error":"Not logged in"}` (never a redirect).
+
+Auth:
+- `POST /auth/register` `{"email","password"}` → 201 `{"id"}`; 400 (validation: email max 254, password 8–128 characters and at most 72 bytes); 409 `{"error":"Email already registered"}`.
+- `POST /auth/login` `{"email","password"}` → 200 `{"id"}` (logged in), or 200 `{"twoFactorRequired":true}` (2FA on: NOT logged in yet, show the code form); 401 `{"error":"Invalid credentials"}`.
+- `POST /auth/2fa/verify` `{"code":"123456"}` (after `twoFactorRequired`) → 200 `{"id"}` (logged in); 401 `{"error":"Invalid code"}` (stay on the code form; 5 tries); 401 `{"error":"Log in first"}` (expired after 5 minutes, 5 wrong codes, or no password step: go back to the login form); 400 for anything that isn't 6 digits.
+- `GET /auth/me` → 200 `{"id","twoFactorEnabled"}`; 401 when not logged in.
+- `POST /auth/logout` → 204.
+
+2FA settings (logged in):
+- `POST /auth/2fa/setup` (no body) → 200 `{"otpauthUrl","secret"}`. Show the `otpauthUrl` as a QR code drawn in the browser with a library served from `static/` (never an online QR service; the CSP blocks other origins anyway) and the `secret` as text for typing. Don't store the secret anywhere. 409 `{"error":"2FA is already enabled"}`.
+- `POST /auth/2fa/confirm` `{"code"}` → 204 (2FA on); 400 `{"error":"Invalid code"}`, 400 `{"error":"No 2FA setup in progress"}`, 400 for a malformed code.
+- `POST /auth/2fa/disable` `{"password","code"}` → 204 (2FA off); 401 `{"error":"Invalid password or code"}`; 409 `{"error":"2FA is not enabled"}`.
+- A code works only once: after confirm or a login, the next action needs the app's next code.
+
+Files (logged in):
+- `GET /files` → 200 `[{"id","title","description","createdAt"}]`, newest first; `description` may be `null`.
+- `POST /files/upload` multipart: `file` (required), `description` (optional, max 500) → 201 `{"id"}`; 400 (empty, bad name, broken multipart), 413 (too large), 415 (type not allowed or extension doesn't match the content).
+- `GET /files/{id}` → 200 bytes as `application/octet-stream` attachment (file name in `Content-Disposition`); 404 `{"error":"Not found"}` (also for other users' files).
+- `DELETE /files/{id}` → 204; 404 `{"error":"Not found"}`.
+
+Rendering rule: every value from the API (file names, descriptions, emails, error messages) goes into the page with `textContent`, never `innerHTML` (no stored XSS).
 
 ## Known limitations (for the threat model)
 - The app connects as the database owner (`POSTGRES_USER`). A separate low-privilege runtime role (only SELECT/INSERT/UPDATE/DELETE on the two tables) would be extra hardening.
