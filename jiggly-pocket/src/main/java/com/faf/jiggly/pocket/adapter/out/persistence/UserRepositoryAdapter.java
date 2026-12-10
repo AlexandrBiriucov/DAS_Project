@@ -67,6 +67,11 @@ public class UserRepositoryAdapter implements UserRepository {
         jpa.saveAndFlush(entity);
     }
 
+    @Override
+    public boolean acceptTimeStepIfNewer(UserId id, long step) {
+        return jpa.acceptTimeStepIfNewer(id.id(), step) == 1;
+    }
+
     private static UserJpaEntity toEntity(User user) {
         var twoFactor = user.twoFactor();
         return UserJpaEntity.newUser(user.id().id(), user.email(), user.passwordHash(),

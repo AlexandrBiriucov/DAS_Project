@@ -17,4 +17,10 @@ public interface UserRepository {
 
     /** Replaces the user's 2FA state (secrets already encrypted). Only these columns change. */
     void updateTwoFactor(UserId id, TwoFactor twoFactor);
+
+    /**
+     * Replay protection: records {@code step} as the last accepted TOTP time step, but only if it is newer than
+     * the stored one. Atomic: of two concurrent calls with the same step, only one returns true.
+     */
+    boolean acceptTimeStepIfNewer(UserId id, long step);
 }

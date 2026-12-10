@@ -2,11 +2,15 @@ package com.faf.jiggly.pocket;
 
 import com.faf.jiggly.pocket.domain.usecase.EncryptionService;
 import com.faf.jiggly.pocket.domain.usecase.TotpTestCodes;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -19,15 +23,23 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 2FA over real HTTP. 2FA.2: POST /auth/2fa/setup, POST /auth/2fa/confirm, "twoFactorEnabled" in GET /auth/me.
  * 2FA.3: login with 2FA ({"twoFactorRequired": true}) and POST /auth/2fa/verify.
+ * 2FA.4: 5-attempt limit, 5-minute expiry (movable test Clock), replay protection, POST /auth/2fa/disable.
  * The test plays the authenticator app with {@link TotpTestCodes}.
  */
 @SpringBootTest(
@@ -37,8 +49,53 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "jiggly.storage-dir=target/test-uploads",
                 "server.servlet.session.cookie.secure=false",
         })
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, TwoFactorApiTests.TestClock.class})
 class TwoFactorApiTests {
+
+    /** The app's Clock, but movable: real time plus an offset, so a test can jump 5 minutes ahead. */
+    static class MovableClock extends Clock {
+        private volatile Duration offset = Duration.ZERO;
+
+        void advance(Duration duration) {
+            offset = offset.plus(duration);
+        }
+
+        void reset() {
+            offset = Duration.ZERO;
+        }
+
+        @Override
+        public Instant instant() {
+            return Instant.now().plus(offset);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @TestConfiguration
+    static class TestClock {
+        @Bean
+        @Primary
+        MovableClock movableClock() {
+            return new MovableClock();
+        }
+    }
+
+    @Autowired
+    private MovableClock clock;
+
+    @AfterEach
+    void resetClock() {
+        clock.reset();
+    }
 
     private static final String PASSWORD = "supersecret123";
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -302,7 +359,7 @@ class TwoFactorApiTests {
         assertThat(response.statusCode()).isEqualTo(401);
         assertThat(body(response)).isEqualTo("{\"error\":\"Invalid code\"}");
         assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
-        // the pending login is still there: the right code works afterwards (attempt limit comes in 2FA.4)
+        // the pending login is still there (1 of 5 attempts used): the right code works afterwards
         assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret))).statusCode()).isEqualTo(200);
     }
 
@@ -361,6 +418,235 @@ class TwoFactorApiTests {
         assertThat(body(a)).isEqualTo(body(b)).isEqualTo("{\"error\":\"Invalid credentials\"}");
     }
 
+    // ---------- hardening (2FA.4): attempt limit, expiry, replay ----------
+
+    @Test
+    void fiveWrongCodesDiscardThePendingLogin() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        for (int i = 1; i <= 5; i++) {
+            var response = post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.wrongCode(secret)));
+            assertThat(response.statusCode()).as("wrong code " + i).isEqualTo(401);
+            assertThat(body(response)).isEqualTo("{\"error\":\"Invalid code\"}");
+        }
+
+        // even the right code doesn't help now: the pending login is gone
+        var afterLimit = post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+        assertThat(afterLimit.statusCode()).isEqualTo(401);
+        assertThat(body(afterLimit)).isEqualTo("{\"error\":\"Log in first\"}");
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
+
+        // with the password again, there are 5 new attempts
+        assertThat(body(post(client, "/auth/login", credentials(email)))).contains("twoFactorRequired");
+        assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret))).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void fourWrongCodesThenTheRightOneStillWorks() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        for (int i = 0; i < 4; i++) {
+            assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.wrongCode(secret))).statusCode()).isEqualTo(401);
+        }
+
+        assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret))).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void parallelWrongCodesStillCountAsFiveAttempts() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+        var wrong = codeJson(TotpTestCodes.wrongCode(secret));
+        var token = csrfToken(client);
+
+        // 20 guesses at the same moment in the same session: without the session lock all 20 would be checked
+        var futures = new ArrayList<CompletableFuture<HttpResponse<byte[]>>>();
+        for (int i = 0; i < 20; i++) {
+            futures.add(client.sendAsync(postRequest("/auth/2fa/verify", wrong, token), HttpResponse.BodyHandlers.ofByteArray()));
+        }
+        var bodies = new ArrayList<String>();
+        for (var future : futures) {
+            var response = future.get();
+            assertThat(response.statusCode()).isEqualTo(401);
+            bodies.add(body(response));
+        }
+
+        assertThat(bodies).filteredOn(b -> b.contains("Invalid code")).hasSize(5);   // only 5 codes were checked
+        assertThat(bodies).filteredOn(b -> b.contains("Log in first")).hasSize(15);
+        assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret))).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void pendingLoginExpiresAfterFiveMinutes() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        clock.advance(Duration.ofMinutes(5).plusSeconds(1));
+        var response = post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.codeAt(secret, clock.instant())));
+
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Log in first\"}");
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void pendingLoginStillWorksJustBeforeFiveMinutes() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        clock.advance(Duration.ofMinutes(4).plusSeconds(59));
+        var response = post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.codeAt(secret, clock.instant())));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void sameCodeCannotBeUsedTwice() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var code = TotpTestCodes.nextCode(secret);
+
+        var first = newClient();
+        post(first, "/auth/login", credentials(email));
+        assertThat(post(first, "/auth/2fa/verify", codeJson(code)).statusCode()).isEqualTo(200);
+
+        // someone who saw the code (shoulder surfing, phishing proxy) and knows the password tries it again
+        var second = newClient();
+        post(second, "/auth/login", credentials(email));
+        var replay = post(second, "/auth/2fa/verify", codeJson(code));
+
+        assertThat(replay.statusCode()).isEqualTo(401);
+        assertThat(body(replay)).isEqualTo("{\"error\":\"Invalid code\"}");
+        assertThat(get(second, "/auth/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void codeUsedForConfirmCannotBeUsedToLogIn() throws Exception {
+        var email = uniqueEmail();
+        var setupClient = loggedInClient(email);
+        var secret = setupSecret(setupClient);
+        var code = TotpTestCodes.currentCode(secret);
+        assertThat(post(setupClient, "/auth/2fa/confirm", codeJson(code)).statusCode()).isEqualTo(204);
+
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+
+        assertThat(post(client, "/auth/2fa/verify", codeJson(code)).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void sameCodeInTwoParallelLoginsWorksOnlyOnce() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var a = newClient();
+        var b = newClient();
+        post(a, "/auth/login", credentials(email));
+        post(b, "/auth/login", credentials(email));
+        var code = codeJson(TotpTestCodes.nextCode(secret));
+
+        var fa = a.sendAsync(postRequest("/auth/2fa/verify", code, csrfToken(a)), HttpResponse.BodyHandlers.ofByteArray());
+        var fb = b.sendAsync(postRequest("/auth/2fa/verify", code, csrfToken(b)), HttpResponse.BodyHandlers.ofByteArray());
+
+        // the atomic "update ... where totp_last_step < step" lets exactly one of them through
+        assertThat(List.of(fa.get().statusCode(), fb.get().statusCode())).containsExactlyInAnyOrder(200, 401);
+    }
+
+    // ---------- disable (2FA.4) ----------
+
+    @Test
+    void disableWithPasswordAndCodeTurns2faOff() throws Exception {
+        var email = uniqueEmail();
+        var client = loggedInClient(email);
+        var secret = enable2fa(client);
+
+        var response = post(client, "/auth/2fa/disable", disableJson(PASSWORD, TotpTestCodes.nextCode(secret)));
+
+        assertThat(response.statusCode()).isEqualTo(204);
+        assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isFalse();
+        var row = jdbc.queryForMap("select totp_enabled, totp_secret, totp_pending_secret from users where email = ?", email);
+        assertThat(row.get("totp_enabled")).isEqualTo(false);
+        assertThat(row.get("totp_secret")).isNull();          // the secret is removed, not just switched off
+        assertThat(row.get("totp_pending_secret")).isNull();
+        // login is a normal one-step login again
+        var login = post(newClient(), "/auth/login", credentials(email));
+        assertThat(body(login)).startsWith("{\"id\":");
+        // and 2FA can be set up again
+        assertThat(post(client, "/auth/2fa/setup", "").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void disableWithWrongPasswordOrCodeGives401AndKeeps2fa() throws Exception {
+        var email = uniqueEmail();
+        var client = loggedInClient(email);
+        var secret = enable2fa(client);
+
+        var wrongPassword = post(client, "/auth/2fa/disable", disableJson("wrong-password", TotpTestCodes.nextCode(secret)));
+        var wrongCode = post(client, "/auth/2fa/disable", disableJson(PASSWORD, TotpTestCodes.wrongCode(secret)));
+
+        for (var response : List.of(wrongPassword, wrongCode)) {
+            assertThat(response.statusCode()).isEqualTo(401);
+            assertThat(body(response)).isEqualTo("{\"error\":\"Invalid password or code\"}");   // doesn't say which
+        }
+        assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
+        // the wrong-password try did not "spend" the code: it still works with the right password
+        assertThat(post(client, "/auth/2fa/disable", disableJson(PASSWORD, TotpTestCodes.nextCode(secret))).statusCode())
+                .isEqualTo(204);
+    }
+
+    @Test
+    void disableWithAnAlreadyUsedCodeGives401() throws Exception {
+        var email = uniqueEmail();
+        var client = loggedInClient(email);
+        var secret = setupSecret(client);
+        var code = TotpTestCodes.currentCode(secret);
+        assertThat(post(client, "/auth/2fa/confirm", codeJson(code)).statusCode()).isEqualTo(204);
+
+        var response = post(client, "/auth/2fa/disable", disableJson(PASSWORD, code));
+
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
+    }
+
+    @Test
+    void disableWhen2faIsOffGives409() throws Exception {
+        var client = loggedInClient(uniqueEmail());
+
+        var response = post(client, "/auth/2fa/disable", disableJson(PASSWORD, "123456"));
+
+        assertThat(response.statusCode()).isEqualTo(409);
+        assertThat(body(response)).isEqualTo("{\"error\":\"2FA is not enabled\"}");
+    }
+
+    @Test
+    void disableNeedsLoginCsrfAndValidInput() throws Exception {
+        var email = uniqueEmail();
+        var client = loggedInClient(email);
+        enable2fa(client);
+        var body = disableJson(PASSWORD, "123456");
+
+        assertThat(post(newClient(), "/auth/2fa/disable", body).statusCode()).isEqualTo(401);
+        assertThat(postWithoutCsrf(client, "/auth/2fa/disable", body).statusCode()).isEqualTo(403);
+        var badCode = post(client, "/auth/2fa/disable", disableJson(PASSWORD, "12ab56"));
+        assertThat(badCode.statusCode()).isEqualTo(400);
+        assertThat(body(badCode)).isEqualTo("{\"error\":\"Code must be exactly 6 digits\"}");
+        var noPassword = post(client, "/auth/2fa/disable", "{\"code\":\"123456\"}");
+        assertThat(noPassword.statusCode()).isEqualTo(400);
+        assertThat(body(noPassword)).isEqualTo("{\"error\":\"Password is required\"}");
+        assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
+    }
+
     // ---------- helpers ----------
 
     private String setupSecret(HttpClient client) throws Exception {
@@ -413,6 +699,18 @@ class TwoFactorApiTests {
                 .POST(HttpRequest.BodyPublishers.ofString(json))
                 .build();
         return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private static String disableJson(String password, String code) {
+        return "{\"password\":\"" + password + "\",\"code\":\"" + code + "\"}";
+    }
+
+    private HttpRequest postRequest(String path, String json, String token) {
+        return HttpRequest.newBuilder(URI.create(url(path)))
+                .header("Content-Type", "application/json")
+                .header("X-XSRF-TOKEN", token)
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
     }
 
     private static String codeJson(String code) {

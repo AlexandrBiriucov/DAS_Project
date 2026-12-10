@@ -8,6 +8,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.WebUtils;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -26,7 +27,7 @@ import java.util.Optional;
 @Component
 public class SessionLogin {
 
-    /** How long a pending 2FA login is valid (enforced from 2FA.4). */
+    /** How long a pending 2FA login is valid. */
     static final Duration PENDING_LIFETIME = Duration.ofMinutes(5);
 
     private final SecurityContextRepository securityContextRepository;
@@ -65,13 +66,46 @@ public class SessionLogin {
         rotateCsrfToken(request, response);
     }
 
-    /** The pending marker of this session, if there is one. Never creates a session. */
+    /**
+     * The still-valid pending marker of this session. An expired marker is removed and treated as missing.
+     * Callers that also change the marker must hold {@link #lock} for the whole check-and-update.
+     */
     public Optional<PendingTwoFactorLogin> pendingTwoFactor(HttpServletRequest request) {
         var session = request.getSession(false);
         if (session == null) {
             return Optional.empty();
         }
-        return Optional.ofNullable((PendingTwoFactorLogin) session.getAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE));
+        var pending = (PendingTwoFactorLogin) session.getAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);
+        if (pending != null && !clock.instant().isBefore(pending.expiresAt())) {
+            session.removeAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);   // expired: log in again
+            return Optional.empty();
+        }
+        return Optional.ofNullable(pending);
+    }
+
+    /**
+     * Counts a wrong code. At the limit the marker is removed, so the next try needs the password again.
+     * Returns true if the marker was removed.
+     */
+    public boolean recordFailedAttempt(HttpServletRequest request, PendingTwoFactorLogin pending) {
+        var session = request.getSession(false);
+        var updated = pending.withFailedAttempt();
+        if (updated.noAttemptsLeft()) {
+            session.removeAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);
+            return true;
+        }
+        session.setAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE, updated);
+        return false;
+    }
+
+    /**
+     * One lock per session for "read marker, check code, update marker". Without it, 100 parallel requests in
+     * one session would all read "0 wrong attempts" and get 100 guesses instead of 5.
+     * Null when there is no session (nothing to protect).
+     */
+    public Object lock(HttpServletRequest request) {
+        var session = request.getSession(false);
+        return session == null ? null : WebUtils.getSessionMutex(session);
     }
 
     /** Session fixation: throw away any session from before (and everything in it), start a fresh one. */

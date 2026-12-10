@@ -126,6 +126,20 @@ public class GlobalExceptionHandler {
         return clientError(HttpStatus.CONFLICT, e.getMessage(), e, request);   // our own fixed message
     }
 
+    /** 2FA disable while 2FA is off. */
+    @ExceptionHandler(TwoFactorService.NotEnabledException.class)
+    public ResponseEntity<Map<String, String>> twoFactorNotEnabled(TwoFactorService.NotEnabledException e,
+                                                                  HttpServletRequest request) {
+        return clientError(HttpStatus.CONFLICT, e.getMessage(), e, request);
+    }
+
+    /** 2FA disable with a wrong password or code: one fixed message for both. */
+    @ExceptionHandler(TwoFactorService.WrongPasswordOrCodeException.class)
+    public ResponseEntity<Map<String, String>> wrongPasswordOrCode(TwoFactorService.WrongPasswordOrCodeException e,
+                                                                  HttpServletRequest request) {
+        return clientError(HttpStatus.UNAUTHORIZED, e.getMessage(), e, request);
+    }
+
     /** Wrong 2FA code, or nothing to confirm. Fixed messages, never the code or the secret. */
     @ExceptionHandler(TwoFactorService.InvalidCodeException.class)
     public ResponseEntity<Map<String, String>> invalidTwoFactorCode(TwoFactorService.InvalidCodeException e,

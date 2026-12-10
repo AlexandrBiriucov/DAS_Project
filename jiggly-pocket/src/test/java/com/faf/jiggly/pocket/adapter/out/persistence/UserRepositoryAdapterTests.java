@@ -111,6 +111,11 @@ class UserRepositoryAdapterTests {
             public void updateTwoFactor(UserId id, TwoFactor twoFactor) {
                 userRepository.updateTwoFactor(id, twoFactor);
             }
+
+            @Override
+            public boolean acceptTimeStepIfNewer(UserId id, long step) {
+                return userRepository.acceptTimeStepIfNewer(id, step);
+            }
         };
         var service = new UserService(racingRepository, passwordEncoder);
         var email = uniqueEmail();
@@ -173,6 +178,18 @@ class UserRepositoryAdapterTests {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> new TwoFactor(Optional.empty(), true, Optional.empty(), OptionalLong.empty()))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void timeStepIsAcceptedOnlyIfNewer() {
+        var user = userService.register(uniqueEmail(), "supersecret123");   // totp_last_step is null
+
+        assertThat(userRepository.acceptTimeStepIfNewer(user.id(), 100)).isTrue();    // first code
+        assertThat(userRepository.acceptTimeStepIfNewer(user.id(), 100)).isFalse();   // same step again: replay
+        assertThat(userRepository.acceptTimeStepIfNewer(user.id(), 99)).isFalse();    // older step
+        assertThat(userRepository.acceptTimeStepIfNewer(user.id(), 101)).isTrue();    // next step
+        assertThat(jdbc.queryForObject("select totp_last_step from users where id = ?", Long.class, user.id().id()))
+                .isEqualTo(101L);
     }
 
     @Test

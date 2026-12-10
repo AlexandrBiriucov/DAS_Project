@@ -46,6 +46,11 @@ public class UserService {
                 .filter(user -> passwordEncoder.matches(rawPassword, user.passwordHash()));
     }
 
+    /** Password re-check for sensitive actions (e.g. turning 2FA off) by an already logged-in user. */
+    public boolean passwordMatches(User user, String rawPassword) {
+        return !tooLongForBcrypt(rawPassword) && passwordEncoder.matches(rawPassword, user.passwordHash());
+    }
+
     private static String normalize(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }

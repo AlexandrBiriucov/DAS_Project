@@ -24,6 +24,11 @@ public final class TotpTestCodes {
         return codeAtStep(base32Secret, currentStep() + 1);
     }
 
+    /** The code an app would show at the given moment (for tests that move the server clock). */
+    public static String codeAt(String base32Secret, Instant moment) {
+        return codeAtStep(base32Secret, Math.floorDiv(moment.getEpochSecond(), TotpService.STEP_SECONDS));
+    }
+
     /** A well-formed 6-digit code that is wrong for the previous, current and next step. */
     public static String wrongCode(String base32Secret) {
         var step = currentStep();

@@ -30,11 +30,14 @@ public class TwoFactorService {
     private static final Logger LOG = LoggerFactory.getLogger(TwoFactorService.class);
 
     private final UserRepository userRepository;
+    private final UserService userService;
     private final TotpService totpService;
     private final EncryptionService encryptionService;
 
-    public TwoFactorService(UserRepository userRepository, TotpService totpService, EncryptionService encryptionService) {
+    public TwoFactorService(UserRepository userRepository, UserService userService,
+                            TotpService totpService, EncryptionService encryptionService) {
         this.userRepository = userRepository;
+        this.userService = userService;
         this.totpService = totpService;
         this.encryptionService = encryptionService;
     }
@@ -65,31 +68,61 @@ public class TwoFactorService {
         if (step.isEmpty()) {
             throw new InvalidCodeException("Invalid code");
         }
+        // the confirm code counts as used: a login right after it needs the next code. Never lower the stored step.
+        var previous = user.twoFactor().lastAcceptedStep();
+        var lastStep = Math.max(step.getAsLong(), previous.isPresent() ? previous.getAsLong() : Long.MIN_VALUE);
         userRepository.updateTwoFactor(userId,
-                new TwoFactor(Optional.of(encryptedPending), true, Optional.empty(), OptionalLong.of(step.getAsLong())));
+                new TwoFactor(Optional.of(encryptedPending), true, Optional.empty(), OptionalLong.of(lastStep)));
         LOG.info("2FA enabled for user {}", userId.asString());
     }
 
     /**
-     * The code step of a 2FA login: true if the code matches the user's active secret. The matched time step
-     * is stored (replay protection: from 2FA.4 an older or equal step is refused). A user whose 2FA is off
-     * (e.g. disabled meanwhile) never passes here.
+     * The code step of a 2FA login: true if the code matches the user's active secret AND was not used before.
+     * A user whose 2FA is off (e.g. disabled meanwhile) never passes here.
      */
     public boolean verifyLogin(UserId userId, String code) {
         var user = load(userId);
-        var twoFactor = user.twoFactor();
-        if (!twoFactor.enabled()) {
+        if (!user.twoFactor().enabled()) {
             return false;
         }
-        var step = totpService.verify(decrypt(twoFactor.encryptedSecret().orElseThrow()), code);
-        if (step.isEmpty()) {
-            LOG.info("2FA login: wrong code for user {}", userId.asString());
-            return false;
+        var accepted = checkCodeOnce(user, code);
+        LOG.info("2FA login: code {} for user {}", accepted ? "accepted" : "rejected", userId.asString());
+        return accepted;
+    }
+
+    /**
+     * Turns 2FA off. Needs the password AND a current code (a stolen session alone is not enough).
+     * Both are checked before anything changes; one message for either mistake, so an attacker with the
+     * session doesn't learn which one was wrong.
+     */
+    public void disable(UserId userId, String rawPassword, String code) {
+        var user = load(userId);
+        if (!user.twoFactor().enabled()) {
+            throw new NotEnabledException();
         }
-        userRepository.updateTwoFactor(userId, new TwoFactor(twoFactor.encryptedSecret(), true,
-                twoFactor.encryptedPendingSecret(), OptionalLong.of(step.getAsLong())));
-        LOG.info("2FA login: code accepted for user {}", userId.asString());
-        return true;
+        var passwordOk = userService.passwordMatches(user, rawPassword);
+        // the code is only "spent" (replay protection) when the password was right too
+        if (!passwordOk || !checkCodeOnce(user, code)) {
+            LOG.info("2FA disable refused for user {}", userId.asString());
+            throw new WrongPasswordOrCodeException();
+        }
+        userRepository.updateTwoFactor(userId, new TwoFactor(Optional.empty(), false, Optional.empty(),
+                currentLastStep(userId)));
+        LOG.info("2FA disabled for user {}", userId.asString());
+    }
+
+    /**
+     * Code matches the active secret (±1 step) and its time step is newer than the last accepted one.
+     * The step is stored atomically, so the same code can never be used twice, not even by two parallel requests.
+     */
+    private boolean checkCodeOnce(User user, String code) {
+        var step = totpService.verify(decrypt(user.twoFactor().encryptedSecret().orElseThrow()), code);
+        return step.isPresent() && userRepository.acceptTimeStepIfNewer(user.id(), step.getAsLong());
+    }
+
+    /** Re-read: checkCodeOnce may just have stored a newer step. Kept after disable (harmless, never decreases). */
+    private OptionalLong currentLastStep(UserId userId) {
+        return load(userId).twoFactor().lastAcceptedStep();
     }
 
     public boolean isEnabled(UserId userId) {
@@ -113,6 +146,20 @@ public class TwoFactorService {
     public static class AlreadyEnabledException extends RuntimeException {
         public AlreadyEnabledException() {
             super("2FA is already enabled");
+        }
+    }
+
+    /** Disable while 2FA is off. Mapped to 409. */
+    public static class NotEnabledException extends RuntimeException {
+        public NotEnabledException() {
+            super("2FA is not enabled");
+        }
+    }
+
+    /** Disable with a wrong password or code (or a code used before). One message for all. Mapped to 401. */
+    public static class WrongPasswordOrCodeException extends RuntimeException {
+        public WrongPasswordOrCodeException() {
+            super("Invalid password or code");
         }
     }
 

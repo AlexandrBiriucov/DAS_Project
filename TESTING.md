@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 2FA, step 2FA.3 — log in with 2FA: password, then code)
+# How to run and test Jiggly (current state: Phase 2FA, step 2FA.4 — attempt limit, expiry, replay protection, disable)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -59,7 +59,7 @@ Good to know:
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 155, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 169, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -211,7 +211,7 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_ena
 ```
 Expected for Alice: `totp_enabled = t`, `totp_secret` is Base64 gibberish (encrypted), never the secret the app shows.
 
-To start over (until the `disable` endpoint in 2FA.4), turn it off by hand:
+To start over, turn it off with the `disable` endpoint (next section), or by hand in the database:
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set totp_enabled = false, totp_secret = null, totp_pending_secret = null, totp_last_step = null where email = 'alice@test.com';"`
 
 ### 2FA: log in with a code (`POST /auth/login`, then `POST /auth/2fa/verify`)
@@ -235,8 +235,24 @@ Expected: `200 {"id":"..."}` with a new `JSESSIONID` and a new `XSRF-TOKEN` cook
 A wrong code gives `401 {"error":"Invalid code"}` (still logged out); verify without the password step gives
 `401 {"error":"Log in first"}`. Users without 2FA log in exactly as before (`200 {"id":"..."}`).
 
-Note (until step 2FA.4): no limit on wrong codes yet, the pending login doesn't expire yet, and the same code
-could be used twice.
+Limits:
+- 5 wrong codes per password step: the 5th answers `401 Invalid code`, after that even the right code gives
+  `401 {"error":"Log in first"}`; log in with the password again for 5 new tries.
+- The pending login expires 5 minutes after the password step (`401 {"error":"Log in first"}`).
+- Each code works only once: send the same code again (after logging out and in) → `401 Invalid code`.
+  Wait for the app's next code (up to 30 seconds).
+
+### 2FA: turn it off (`POST /auth/2fa/disable`)
+
+Needs the session, the password **and** a new code from the app:
+
+```powershell
+'{"password":"supersecret123","code":"123456"}' | Set-Content disable.json
+curl.exe -i -b alice2fa.txt -c alice2fa.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice2fa.txt)" --data-binary "@disable.json" http://localhost:8080/auth/2fa/disable
+```
+Expected: `204`; `/auth/me` shows `"twoFactorEnabled":false`; `totp_secret` in the database is empty; the next
+login is one step again. Wrong password or code: `401 {"error":"Invalid password or code"}` (doesn't say which).
+2FA not on: `409 {"error":"2FA is not enabled"}`.
 
 ## 7. Security checks
 
@@ -259,6 +275,9 @@ could be used twice.
 | 2FA setup without CSRF token (logged in) | `curl.exe -i -X POST -b alice-cookies.txt http://localhost:8080/auth/2fa/setup` | 403, no pending secret created |
 | 2FA: protected endpoints after the password step | log in a 2FA user, then `curl.exe -i -b alice2fa.txt http://localhost:8080/files` | 401: the password alone is not a login |
 | 2FA: code without password step | fresh cookie file + CSRF token, then `POST /auth/2fa/verify` with a valid code | 401 `{"error":"Log in first"}` |
+| 2FA: brute force the code | after the password step, send 6 wrong codes | 5× `401 Invalid code`, then `401 Log in first` (also with the right code) |
+| 2FA: replay a code | log in with a code, log out, log in again with the same code | 401 `Invalid code` |
+| 2FA: disable with stolen session only | `POST /auth/2fa/disable` with a wrong password | 401 `Invalid password or code`, 2FA stays on |
 | Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
 | NUL byte in email (ZAP T14) | `'{"email":"a\u0000b@test.com","password":"supersecret123"}' \| Set-Content nul.json`, then `curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" --data-binary "@nul.json" http://localhost:8080/auth/login` (same for `/auth/register`) | 400 `{"error":"Email must not contain control characters"}`, never 500; app log: one `WARN Client error 400 ...` line, no stack trace, no email |
 | Broken multipart upload (ZAP T14) | `curl.exe -i -b alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: multipart/form-data; boundary=xyz" --data-binary "garbage" http://localhost:8080/files/upload` | 400 `{"error":"Bad request"}`, never 500 |
