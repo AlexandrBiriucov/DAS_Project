@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.usecase.TwoFactorService;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -31,13 +32,16 @@ import java.util.Map;
 @RequestMapping("/auth")
 public class AuthController {
     private final UserService userService;
+    private final TwoFactorService twoFactorService;
     private final SecurityContextRepository securityContextRepository;
     private final CsrfTokenRepository csrfTokenRepository;
 
     public AuthController(UserService userService,
+                          TwoFactorService twoFactorService,
                           SecurityContextRepository securityContextRepository,
                           CsrfTokenRepository csrfTokenRepository) {
         this.userService = userService;
+        this.twoFactorService = twoFactorService;
         this.securityContextRepository = securityContextRepository;
         this.csrfTokenRepository = csrfTokenRepository;
     }
@@ -134,8 +138,9 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
+    /** {"id": ..., "twoFactorEnabled": true|false}. Never the secret. */
     @GetMapping("/me")
-    public Map<String, String> me(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Map.of("id", user.id());
+    public Map<String, Object> me(@AuthenticationPrincipal AuthenticatedUser user) {
+        return Map.of("id", user.id(), "twoFactorEnabled", twoFactorService.isEnabled(user.userId()));
     }
 }

@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Checks that Flyway's V1 migration created the schema from CLAUDE.md on a real Postgres,
+ * Checks that Flyway's migrations (V1 tables, V2 TOTP columns) created the schema from CLAUDE.md on a real Postgres,
  * and that the database itself enforces the constraints (not only the Java code).
  * Each test runs in a transaction that is rolled back, so no rows are left behind.
  */
@@ -35,12 +35,12 @@ class DatabaseSchemaTests {
     private JdbcTemplate jdbc;
 
     @Test
-    void flywayAppliedV1Successfully() {
+    void flywayAppliedAllMigrationsSuccessfully() {
         var applied = jdbc.queryForList(
                 "select version || ' ' || success from flyway_schema_history where version is not null order by installed_rank",
                 String.class);
 
-        assertThat(applied).containsExactly("1 true");
+        assertThat(applied).containsExactly("1 true", "2 true");
     }
 
     @Test
@@ -49,7 +49,11 @@ class DatabaseSchemaTests {
                 "id uuid not null",
                 "email character varying(254) not null",
                 "password_hash character varying(100) not null",
-                "created_at timestamp with time zone not null default now()");
+                "created_at timestamp with time zone not null default now()",
+                "totp_secret character varying(255) null",
+                "totp_enabled boolean not null default false",
+                "totp_pending_secret character varying(255) null",
+                "totp_last_step bigint null");
     }
 
     @Test
@@ -99,6 +103,32 @@ class DatabaseSchemaTests {
                 "select indexdef from pg_indexes where schemaname = 'public' and indexname = 'idx_documents_user_id'",
                 String.class);
         assertThat(indexes).singleElement().asString().contains("(user_id)");
+    }
+
+    @Test
+    void existingAndNewUsersHave2faOffByDefault() {
+        var id = UUID.randomUUID();
+        insertUser(id, "no2fa@test.com");   // only the V1 columns, like users from before V2
+
+        assertThat(jdbc.queryForObject("select totp_enabled from users where id = ?", Boolean.class, id)).isFalse();
+    }
+
+    @Test
+    void databaseRejects2faEnabledWithoutSecret() {
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into users (id, email, password_hash, totp_enabled) values (?, ?, ?, true)",
+                UUID.randomUUID(), "nosecret@test.com", HASH))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("users_totp_enabled_needs_secret");
+    }
+
+    @Test
+    void databaseRejectsNegativeTimeStep() {
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into users (id, email, password_hash, totp_last_step) values (?, ?, ?, -1)",
+                UUID.randomUUID(), "negative@test.com", HASH))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("users_totp_last_step_not_negative");
     }
 
     @Test

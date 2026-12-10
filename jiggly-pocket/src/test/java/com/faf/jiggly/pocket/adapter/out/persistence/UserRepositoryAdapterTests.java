@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import com.faf.jiggly.pocket.TestcontainersConfiguration;
+import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
@@ -9,10 +10,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,6 +101,16 @@ class UserRepositoryAdapterTests {
             public Optional<User> findByEmail(String email) {
                 return Optional.empty();
             }
+
+            @Override
+            public Optional<User> findById(UserId id) {
+                return userRepository.findById(id);
+            }
+
+            @Override
+            public void updateTwoFactor(UserId id, TwoFactor twoFactor) {
+                userRepository.updateTwoFactor(id, twoFactor);
+            }
         };
         var service = new UserService(racingRepository, passwordEncoder);
         var email = uniqueEmail();
@@ -107,6 +120,59 @@ class UserRepositoryAdapterTests {
         assertThatThrownBy(() -> service.register(email, "supersecret123"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Email already registered");
+    }
+
+    // ---------- 2FA columns (V2__add_totp.sql) ----------
+
+    @Test
+    void newUserHas2faOffInTheDatabase() {
+        var user = userService.register(uniqueEmail(), "supersecret123");
+
+        var row = jdbc.queryForMap(
+                "select totp_secret, totp_enabled, totp_pending_secret, totp_last_step from users where id = ?",
+                user.id().id());
+
+        assertThat(row.get("totp_enabled")).isEqualTo(false);
+        assertThat(row.get("totp_secret")).isNull();
+        assertThat(row.get("totp_pending_secret")).isNull();
+        assertThat(row.get("totp_last_step")).isNull();
+        assertThat(userRepository.findByEmail(user.email()).orElseThrow().twoFactor()).isEqualTo(TwoFactor.off());
+    }
+
+    @Test
+    void userFromBeforeV2LoadsWith2faOff() {
+        // a row written with only the V1 columns, like every user that existed before the migration
+        var id = UUID.randomUUID();
+        var email = uniqueEmail();
+        jdbc.update("insert into users (id, email, password_hash) values (?, ?, ?)", id, email, HASH);
+
+        var loaded = userRepository.findByEmail(email).orElseThrow();
+
+        assertThat(loaded).isEqualTo(new User(UserId.of(id), email, HASH));
+        assertThat(loaded.twoFactor()).isEqualTo(TwoFactor.off());
+    }
+
+    @Test
+    void twoFactorStateIsStoredAndReadBack() {
+        // placeholder values in the stored shape (Base64 of IV + ciphertext); real encryption comes in 2FA.2
+        var twoFactor = new TwoFactor(Optional.of("c2VjcmV0LWNpcGhlcnRleHQ="), true,
+                Optional.of("cGVuZGluZy1jaXBoZXJ0ZXh0"), OptionalLong.of(59_000_000L));
+        var user = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, twoFactor);
+
+        userRepository.save(user);
+
+        assertThat(userRepository.findByEmail(user.email())).contains(user);
+    }
+
+    @Test
+    void databaseRejects2faEnabledWithoutSecret() {
+        // the domain record already refuses this; the CHECK constraint is the safety net behind it
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into users (id, email, password_hash, totp_enabled) values (?, ?, ?, true)",
+                UUID.randomUUID(), uniqueEmail(), HASH))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> new TwoFactor(Optional.empty(), true, Optional.empty(), OptionalLong.empty()))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

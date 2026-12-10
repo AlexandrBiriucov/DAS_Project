@@ -18,7 +18,7 @@ change should keep (or add) the tests that prove it.
 
 ## Stack
 - Java 25, Spring Boot 4.1.1, Maven multi-module (parent `pom.xml`, module `jiggly-pocket`); versions come from Spring Boot's BOM
-- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`)
+- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`)
 - Docker (`jiggly-pocket/Dockerfile`, `compose.yaml`): services `postgres` and `jiggly-pocket` (app on `http://localhost:8081`); named volumes `postgres-data` and `uploads`
 - Tests: JUnit 5 + Testcontainers. All `@SpringBootTest` tests import `TestcontainersConfiguration` (Postgres 17, `@ServiceConnection`), so **Docker Desktop must be running to run the tests**.
 - Run tests: `mvn -pl jiggly-pocket -am test` (Windows: `.\mvnw.cmd -pl jiggly-pocket -am test`)
@@ -28,10 +28,10 @@ change should keep (or add) the tests that prove it.
 
 ## Structure (hexagonal / ports and adapters) — keep it this way
 `jiggly-pocket/src/main/java/com/faf/jiggly/pocket/`
-- `adapter/in/http` — REST controllers (`AuthController`, `FileController`), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
-- `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt)
-- `domain/model` — records (`User`, `UserId`, `Document`, `DocumentDraft`)
-- `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file)
+- `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
+- `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt), `ClockConfig` (`Clock` bean: the only source of "now" for TOTP)
+- `domain/model` — records (`User` incl. `TwoFactor`, `UserId`, `TwoFactor` (encrypted secrets only), `Document`, `DocumentDraft`, `DocumentSummary`)
+- `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file), `TotpService` (RFC 6238: secret, otpauth URL, verify ±1 step in constant time) with the package-private `Base32` codec, `TwoFactorService` (setup/confirm; encrypts secrets with `EncryptionService` before the repository)
 - `domain/port` — interfaces the domain depends on (`UserRepository`, `DocumentRepository`, `FileStorage`). The domain knows nothing about JPA or Postgres.
 - `adapter/out/persistence` — Postgres implementations of the repository ports:
   - JPA entities `UserJpaEntity`, `DocumentJpaEntity` (implement `Persistable`, so a new row is always an INSERT, never a merge)
@@ -40,7 +40,7 @@ change should keep (or add) the tests that prove it.
 - `adapter/out/storage` — only `EncryptedFileStore` (implements `FileStorage`: encrypted files on disk under random UUID names, in `jiggly.storage-dir`)
 - There are no in-memory repositories any more. Exactly one bean per port.
 
-Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HTTP end to end), `DatabaseSchemaTests` (Flyway schema and constraints), `adapter/out/persistence/*Tests` (adapters on real Postgres, converter), `domain/usecase/DocumentServiceTests`, shared `TestcontainersConfiguration`.
+Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HTTP end to end), `DatabaseSchemaTests` (Flyway schema and constraints), `adapter/out/persistence/*Tests` (adapters on real Postgres, converter), `domain/usecase/DocumentServiceTests`, `domain/usecase/TotpServiceTests` (RFC 6238 and RFC 4648 vectors, fixed Clock), `TwoFactorApiTests` (2FA endpoints over HTTP; test helper `domain/usecase/TotpTestCodes` plays the authenticator app), shared `TestcontainersConfiguration`.
 
 ## Security rules already in place — do not weaken
 - Passwords: BCrypt only. Never log passwords, file contents or keys.
@@ -69,7 +69,8 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 4. **Features** — DONE: list my files (`GET /files`), delete file (`DELETE /files/{id}`, row + encrypted file); 4.3 (real content type on download) skipped, see below
 5. **Frontend**: plain HTML/JS in `static/` (login, register, my files); render user data with `textContent`, never `innerHTML`; send CSRF token. The CSP (`default-src 'self'`) blocks inline JavaScript: no `<script>` blocks inside HTML, no `onclick=` attributes, no inline styles — all JS in separate `.js` files using `addEventListener`, all CSS in `.css` files. Do not loosen the CSP (no `'unsafe-inline'`).
 6. **HTTPS**: nginx container with self-signed cert, HTTP→HTTPS redirect, HSTS, cookie `secure: true`, only nginx exposed
-7. **Hardening**: login rate limiting, audit log, README
+7. **Hardening**: login rate limiting, audit log, stricter email validation (see Known limitations), README
+- **2FA (current, on branch `feature/2fa`)**: optional TOTP two-factor authentication, see "Phase 2FA" below. The frontend (Phase 5) is built in parallel by a teammate; keep the API contract below stable.
 Later/optional: MinIO storage adapter (implements `FileStorage`), file sharing, change password.
 
 ## Phase 4 (features) — DONE
@@ -80,11 +81,40 @@ Later/optional: MinIO storage adapter (implements `FileStorage`), file sharing, 
 
 OWASP ZAP: the Postman collection is sent through ZAP as a proxy (ZAP on port 8090, because the app uses 8080/8081), then an active scan. Findings are in "Threat model notes" below.
 
+## Phase 2FA (two-factor authentication, TOTP) — current, branch `feature/2fa`
+Optional per user. Users who never enable 2FA must keep working exactly as before: same endpoints, same responses, all existing tests unchanged. Work step by step as in "How to work"; stay on branch `feature/2fa` (don't switch branches, don't commit).
+
+TOTP = RFC 6238 (authenticator apps: Google/Microsoft Authenticator, Aegis): SHA-1, 6 digits, 30-second steps, accept ±1 step of clock drift, compare codes in constant time. Inject a `java.time.Clock` bean so tests can use a fixed time.
+
+API contract (shared with the frontend — don't change it without telling the user):
+- `POST /auth/login` (public, CSRF): password OK and 2FA off → `200 {"id": ...}` exactly as now. Password OK and 2FA on → `200 {"twoFactorRequired": true}`; the user is NOT logged in yet: the session only holds a "pending 2FA" marker (user id + attempt counter + expiry), the `SecurityContext` stays empty, every protected endpoint still returns 401. Wrong password → 401 as now.
+- `POST /auth/2fa/verify` (public, CSRF, needs the pending marker) body `{"code":"123456"}` → `200 {"id": ...}`, full login exactly like a normal login (new session id, new CSRF token, user in the security context). Wrong code → 401 `{"error":"Invalid code"}`. No pending marker, expired (5 minutes) or too many attempts (5) → 401 and the pending marker is removed (log in again).
+- `POST /auth/2fa/setup` (logged in, CSRF) → `200 {"otpauthUrl":"otpauth://totp/Jiggly:<email>?secret=<BASE32>&issuer=Jiggly&algorithm=SHA1&digits=6&period=30","secret":"<BASE32>"}`. Generates a new random secret (160 bits, `SecureRandom`), stores it encrypted as pending; 2FA is NOT on yet. Calling it again replaces the pending secret. Already enabled → 409.
+- `POST /auth/2fa/confirm` (logged in, CSRF) body `{"code":"123456"}` → 204, 2FA is now on. Wrong code → 400 `{"error":"Invalid code"}`; nothing pending → 400.
+- `POST /auth/2fa/disable` (logged in, CSRF) body `{"password":"...","code":"123456"}` → 204, secret removed. Wrong password or code → 401.
+- `GET /auth/me` → also returns `"twoFactorEnabled": true|false` (the only change to an existing response; the frontend may use it).
+
+Security rules for 2FA:
+- The TOTP secret is stored encrypted with the existing `EncryptionService` (AES-256-GCM), never in plain text; it is returned only once, by `setup`; never logged, never in error messages, never in any other response.
+- Codes: exactly 6 digits (validation → 400 for anything else, incl. control characters); constant-time comparison; replay protection: store the last accepted time step per user and reject a code whose step is not newer (the same code can't be used twice).
+- Brute force: max 5 wrong codes per pending login, then the pending marker is discarded; pending login expires after 5 minutes.
+- Enabling, confirming and disabling need an authenticated session and CSRF; disabling also needs the password and a valid code.
+- Errors never reveal whether a user has 2FA before the password was verified.
+
+Steps:
+- 2FA.1 — DONE. Flyway `V2__add_totp.sql` (never edit `V1`): add to `users` nullable `totp_secret` (encrypted, Base64 text), `totp_enabled boolean not null default false`, nullable `totp_pending_secret` (encrypted), nullable `totp_last_step bigint`. Update the user entity, domain model and adapter (existing users: 2FA off). Domain `TotpService`: generate secret (Base32), build the otpauth URL, verify a code (±1 step, constant time, returns the matched step). Unit tests with the RFC 6238 test vectors (SHA-1, 6 digits) and for wrong / expired / drifted codes. No endpoint changes. (Done: columns `varchar(255)`/`boolean`/`bigint`, CHECK constraints `users_totp_enabled_needs_secret` and `users_totp_last_step_not_negative`; domain record `TwoFactor` (Optional encrypted secrets, `off()` for existing users); `TotpService.verify` returns the matched step as `OptionalLong`, accepts only exactly 6 ASCII digits; `UserRepository` has no update method yet, add it in 2FA.2.)
+- 2FA.2 — DONE. `setup` and `confirm` endpoints, `twoFactorEnabled` in `/auth/me`. Tests: setup returns a URL with a Base32 secret; confirm with a correct code enables; wrong code → 400; setup when already enabled → 409; the secret in the database is encrypted (not equal to the Base32 value); all endpoints 401 without login and 403 without CSRF. (Done: `UserRepository.findById` + `updateTwoFactor` (changes only the 2FA columns); secrets stored as Base64(IV + AES-GCM ciphertext of the Base32 text); `confirm` stores the matched step in `totp_last_step`; code format via `@Pattern [0-9]{6}` on `CodeRequest` ("Code must be exactly 6 digits" / "Code is required"); nothing pending → 400 `{"error":"No 2FA setup in progress"}`; already on → 409 `{"error":"2FA is already enabled"}`; logs only "2FA setup started/enabled for user <id>". Until 2FA.3 login does not ask for the code yet. Postman requests come in 2FA.5.)
+- 2FA.3 — login with 2FA (`twoFactorRequired`) and `POST /auth/2fa/verify`. Tests: users without 2FA log in exactly as before (all existing tests pass unchanged); with 2FA, after the password step `/auth/me` and `/files` are 401; correct code → logged in, new session id and new CSRF token; wrong code → 401.
+- 2FA.4 — hardening: 5-attempt limit, 5-minute expiry, replay protection (same code twice → 401), `disable` endpoint. Tests for each.
+- 2FA.5 — Postman (folder "2FA": setup, confirm, login with code, verify, disable, plus "Demo: ..." requests for wrong code, replayed code and too many attempts; the code is typed by hand from an authenticator app, use a `{{totpCode}}` variable), `TESTING.md` (how to set up an authenticator app and test 2FA by hand), this file (move the 2FA rules into "Security rules", mark the phase done), and a section for the frontend teammate with the API contract above. Then the user scans the new endpoints with OWASP ZAP.
+- Optional 2FA.6 — recovery codes (10 one-time codes, shown once, stored as BCrypt hashes), only if the user asks.
+
 ## Known limitations (for the threat model)
 - The app connects as the database owner (`POSTGRES_USER`). A separate low-privilege runtime role (only SELECT/INSERT/UPDATE/DELETE on the two tables) would be extra hardening.
 - The database volume is not encrypted: user emails, BCrypt hashes and file metadata (names, descriptions) are readable by anyone with access to the Docker host. File contents are safe (AES-256-GCM, key not in the database).
 - The app port 8081 is published on all network interfaces, over plain HTTP, until Phase 6 (nginx + HTTPS, only nginx exposed).
 - Sessions are kept in memory: after an app restart everyone has to log in again.
+- The email check is loose: the standard `@Email` accepts odd values, e.g. `bob@test.com'`, `bob@test.com0w45pz4p`, `zj{@3079*7459}zj` (registered by the ZAP active scan). Harmless today (parameterized queries store them as plain data, JSON responses, the frontend must use `textContent`), but to do in Phase 7: a stricter rule (e.g. a `@Pattern` allowlist for the local part and a real domain with a dot and a letters-only TLD), with tests for these ZAP values; existing odd accounts stay in the database and can still log in.
 - Local `java -jar` runs and Docker runs share the database but not the upload folder (`uploads\` vs the `uploads` volume); a file uploaded in one mode gives 404 in the other.
 
 ## Threat model notes (findings and fixes)

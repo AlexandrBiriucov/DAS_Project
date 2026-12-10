@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 4 done + ZAP fix T14 — malformed input gives 400, not 500)
+# How to run and test Jiggly (current state: Phase 2FA, step 2FA.2 — turn 2FA on: setup and confirm)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -59,7 +59,7 @@ Good to know:
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 93, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 147, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -186,6 +186,34 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 - The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
   `docker compose exec jiggly-pocket ls /data/uploads`.
 
+### 2FA: turn it on (`POST /auth/2fa/setup`, `POST /auth/2fa/confirm`)
+
+Needs Alice logged in (step 5) and an authenticator app on your phone (Google/Microsoft Authenticator, Aegis).
+
+```powershell
+curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/2fa/setup
+```
+Expected: `200 {"otpauthUrl":"otpauth://totp/Jiggly:alice%40test.com?secret=...","secret":"<32 letters/digits>"}`
+and `Cache-Control: no-cache, no-store, ...`. In the app choose "enter a setup key", type the `secret`
+(type "time-based"). The database now has an encrypted `totp_pending_secret`; 2FA is not on yet.
+
+```powershell
+'{"code":"123456"}' | Set-Content code.json
+curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" --data-binary "@code.json" http://localhost:8080/auth/2fa/confirm
+```
+Replace `123456` with the code the app shows right now (it changes every 30 seconds). Expected: `204` with the right code; `400 {"error":"Invalid code"}`
+with a wrong one; `400 {"error":"Code must be exactly 6 digits"}` for anything that isn't 6 digits.
+Then `curl.exe -s -b alice-cookies.txt http://localhost:8080/auth/me` shows `"twoFactorEnabled":true`, and setup again
+gives `409 {"error":"2FA is already enabled"}`.
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_enabled, totp_secret, totp_pending_secret from users;"
+```
+Expected for Alice: `totp_enabled = t`, `totp_secret` is Base64 gibberish (encrypted), never the secret the app shows.
+
+Note (until step 2FA.3): login does **not** ask for the code yet. To start over, turn it off by hand:
+`docker compose exec postgres psql -U jiggly -d jiggly -c "update users set totp_enabled = false, totp_secret = null, totp_pending_secret = null, totp_last_step = null where email = 'alice@test.com';"`
+
 ## 7. Security checks
 
 | Test | Command | Expected |
@@ -203,6 +231,8 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 | Wrong password | Change the password in `alice.json`, log in | 401 `{"error":"Invalid credentials"}` |
 | Invalid input | Register with a 7-character password, or upload with a description over 500 characters | 400 JSON |
 | Several validation errors at once | Register with `{"email":"short@test.com AND 1=2 --","password":"1234567"}` several times | always 400 `{"error":"Invalid email"}` (fields checked in a fixed order: email, password, description) |
+| 2FA endpoints without login | `curl.exe -s -c anon.txt http://localhost:8080/auth/csrf`, then `curl.exe -i -X POST -b anon.txt -H "X-XSRF-TOKEN: $(Get-Xsrf anon.txt)" http://localhost:8080/auth/2fa/setup` | 401 `{"error":"Not logged in"}` |
+| 2FA setup without CSRF token (logged in) | `curl.exe -i -X POST -b alice-cookies.txt http://localhost:8080/auth/2fa/setup` | 403, no pending secret created |
 | Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
 | NUL byte in email (ZAP T14) | `'{"email":"a\u0000b@test.com","password":"supersecret123"}' \| Set-Content nul.json`, then `curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" --data-binary "@nul.json" http://localhost:8080/auth/login` (same for `/auth/register`) | 400 `{"error":"Email must not contain control characters"}`, never 500; app log: one `WARN Client error 400 ...` line, no stack trace, no email |
 | Broken multipart upload (ZAP T14) | `curl.exe -i -b alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: multipart/form-data; boundary=xyz" --data-binary "garbage" http://localhost:8080/files/upload` | 400 `{"error":"Bad request"}`, never 500 |
@@ -222,7 +252,14 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway version `1`, `init`, `t`.
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
+`\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
+`totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_enabled, totp_secret is null as no_secret from users;"
+```
+Expected (2FA.1): every user has `totp_enabled = f` and `no_secret = t`: 2FA is off until the user turns it on (from 2FA.2).
 
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "select id, email, password_hash from users;"

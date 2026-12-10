@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
 import com.faf.jiggly.pocket.domain.usecase.FileValidator;
+import com.faf.jiggly.pocket.domain.usecase.TwoFactorService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,10 +43,10 @@ public class GlobalExceptionHandler {
      * Deterministic validation errors. Bean Validation returns the violations in no fixed order (they are kept
      * in a HashSet), so "the first error" used to change between identical requests. ZAP read that as a
      * response that depends on the injected SQL (a false positive for SQL injection). Now the errors are
-     * sorted: first by field (email, password, description, then any other field by name), then by
+     * sorted: first by field (email, password, description, code, then any other field by name), then by
      * constraint (missing value, then length, then format), then by message. Same input -> same response.
      */
-    private static final List<String> FIELD_ORDER = List.of("email", "password", "description");
+    private static final List<String> FIELD_ORDER = List.of("email", "password", "description", "code");
     private static final List<String> CONSTRAINT_ORDER = List.of("NotNull", "NotBlank", "Size", "Pattern", "Email");
 
     private record Violation(String field, String constraint, String message) {}
@@ -116,6 +117,20 @@ public class GlobalExceptionHandler {
             MissingServletRequestParameterException.class})
     public ResponseEntity<Map<String, String>> badMultipart(Exception e, HttpServletRequest request) {
         return clientError(HttpStatus.BAD_REQUEST, "Bad request", e, request);
+    }
+
+    /** 2FA setup while 2FA is already on. */
+    @ExceptionHandler(TwoFactorService.AlreadyEnabledException.class)
+    public ResponseEntity<Map<String, String>> twoFactorAlreadyEnabled(TwoFactorService.AlreadyEnabledException e,
+                                                                      HttpServletRequest request) {
+        return clientError(HttpStatus.CONFLICT, e.getMessage(), e, request);   // our own fixed message
+    }
+
+    /** Wrong 2FA code, or nothing to confirm. Fixed messages, never the code or the secret. */
+    @ExceptionHandler(TwoFactorService.InvalidCodeException.class)
+    public ResponseEntity<Map<String, String>> invalidTwoFactorCode(TwoFactorService.InvalidCodeException e,
+                                                                   HttpServletRequest request) {
+        return clientError(HttpStatus.BAD_REQUEST, e.getMessage(), e, request);
     }
 
     @ExceptionHandler(FileValidator.InvalidFileException.class)

@@ -32,6 +32,22 @@ public class UserJpaEntity implements Persistable<UUID> {
     @Column(name = "password_hash", nullable = false, length = 100)
     private String passwordHash;
 
+    /** Active TOTP secret, AES-256-GCM encrypted, Base64. Null when 2FA was never confirmed. */
+    @Column(name = "totp_secret", length = 255)
+    private String totpSecret;
+
+    /** Column default false (V2__add_totp.sql): users from before 2FA have it off. */
+    @Column(name = "totp_enabled", nullable = false)
+    private boolean totpEnabled;
+
+    /** Secret from "setup", waiting for "confirm"; encrypted, Base64. */
+    @Column(name = "totp_pending_secret", length = 255)
+    private String totpPendingSecret;
+
+    /** Last accepted 30-second time step (replay protection). */
+    @Column(name = "totp_last_step")
+    private Long totpLastStep;
+
     /** Filled by the database ({@code default now()}); the app never writes it. */
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
@@ -48,13 +64,26 @@ public class UserJpaEntity implements Persistable<UUID> {
     protected UserJpaEntity() {
     }
 
-    static UserJpaEntity newUser(UUID id, String email, String passwordHash) {
+    static UserJpaEntity newUser(UUID id, String email, String passwordHash,
+                                 String totpSecret, boolean totpEnabled, String totpPendingSecret, Long totpLastStep) {
         var entity = new UserJpaEntity();
         entity.id = id;
         entity.email = email;
         entity.passwordHash = passwordHash;
+        entity.totpSecret = totpSecret;
+        entity.totpEnabled = totpEnabled;
+        entity.totpPendingSecret = totpPendingSecret;
+        entity.totpLastStep = totpLastStep;
         entity.newEntity = true;
         return entity;
+    }
+
+    /** Changes only the 2FA columns of an existing row. */
+    void updateTwoFactor(String totpSecret, boolean totpEnabled, String totpPendingSecret, Long totpLastStep) {
+        this.totpSecret = totpSecret;
+        this.totpEnabled = totpEnabled;
+        this.totpPendingSecret = totpPendingSecret;
+        this.totpLastStep = totpLastStep;
     }
 
     @PostLoad
@@ -79,6 +108,22 @@ public class UserJpaEntity implements Persistable<UUID> {
 
     public String getPasswordHash() {
         return passwordHash;
+    }
+
+    public String getTotpSecret() {
+        return totpSecret;
+    }
+
+    public boolean isTotpEnabled() {
+        return totpEnabled;
+    }
+
+    public String getTotpPendingSecret() {
+        return totpPendingSecret;
+    }
+
+    public Long getTotpLastStep() {
+        return totpLastStep;
     }
 
     public Instant getCreatedAt() {

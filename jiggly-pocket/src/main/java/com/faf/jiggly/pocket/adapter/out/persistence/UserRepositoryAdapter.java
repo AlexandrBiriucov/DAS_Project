@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
+import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
@@ -8,6 +9,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * The Postgres implementation of the domain port {@link UserRepository}.
@@ -47,12 +49,49 @@ public class UserRepositoryAdapter implements UserRepository {
         return jpa.findByEmail(email).map(UserRepositoryAdapter::toDomain);
     }
 
+    @Override
+    public Optional<User> findById(UserId id) {
+        return jpa.findById(id.id()).map(UserRepositoryAdapter::toDomain);
+    }
+
+    /** Loads the row, changes the 2FA columns, writes it back (an UPDATE: a loaded entity is never "new"). */
+    @Override
+    public void updateTwoFactor(UserId id, TwoFactor twoFactor) {
+        var entity = jpa.findById(id.id())
+                .orElseThrow(() -> new IllegalStateException("User not found"));
+        entity.updateTwoFactor(
+                twoFactor.encryptedSecret().orElse(null),
+                twoFactor.enabled(),
+                twoFactor.encryptedPendingSecret().orElse(null),
+                lastStepOf(twoFactor));
+        jpa.saveAndFlush(entity);
+    }
+
     private static UserJpaEntity toEntity(User user) {
-        return UserJpaEntity.newUser(user.id().id(), user.email(), user.passwordHash());
+        var twoFactor = user.twoFactor();
+        return UserJpaEntity.newUser(user.id().id(), user.email(), user.passwordHash(),
+                twoFactor.encryptedSecret().orElse(null),
+                twoFactor.enabled(),
+                twoFactor.encryptedPendingSecret().orElse(null),
+                lastStepOf(twoFactor));
+    }
+
+    private static Long lastStepOf(TwoFactor twoFactor) {
+        return twoFactor.lastAcceptedStep().isPresent() ? twoFactor.lastAcceptedStep().getAsLong() : null;
     }
 
     private static User toDomain(UserJpaEntity entity) {
-        return new User(UserId.of(entity.getId()), entity.getEmail(), entity.getPasswordHash());
+        return new User(UserId.of(entity.getId()), entity.getEmail(), entity.getPasswordHash(), twoFactorOf(entity));
+    }
+
+    /** Nullable columns become Optionals; a user from before V2 (all nulls, enabled false) is TwoFactor.off(). */
+    private static TwoFactor twoFactorOf(UserJpaEntity entity) {
+        var lastStep = entity.getTotpLastStep();
+        return new TwoFactor(
+                Optional.ofNullable(entity.getTotpSecret()),
+                entity.isTotpEnabled(),
+                Optional.ofNullable(entity.getTotpPendingSecret()),
+                lastStep == null ? OptionalLong.empty() : OptionalLong.of(lastStep));
     }
 
     private static boolean isUniqueEmailViolation(DataIntegrityViolationException e) {
