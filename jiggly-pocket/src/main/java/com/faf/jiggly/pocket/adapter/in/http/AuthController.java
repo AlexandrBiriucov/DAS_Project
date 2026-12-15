@@ -107,7 +107,7 @@ public class AuthController {
 
 
         
-        var principal = new AuthenticatedUser(user.get().id().asString());
+        var principal = new AuthenticatedUser(user.get().id().asString(), user.get().email());
 
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
                 principal, null, AuthorityUtils.createAuthorityList("ROLE_USER"));
@@ -134,8 +134,9 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
+    /** The logged-in user's own id and email (from the session), so the frontend can show "Logged in as ...". */
     @GetMapping("/me")
     public Map<String, String> me(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Map.of("id", user.id());
+        return Map.of("id", user.id(), "email", user.email());
     }
 }

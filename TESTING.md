@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 4 done + ZAP fix T14 — malformed input gives 400, not 500)
+# How to run and test Jiggly (current state: Phase 4 done + ZAP fix T14; Phase 5 frontend: steps 5.1–5.7 — working web UI)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -210,7 +210,56 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 | File encrypted on disk (mode A) | Open the newest file in `C:\DAS_Project\uploads\` in Notepad | Gibberish, no "hello" |
 | File encrypted on disk (mode B) | `docker compose exec jiggly-pocket sh -c "ls /data/uploads; grep -l hello /data/uploads/* || echo no-plaintext"` | UUID names, then `no-plaintext` |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
+| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@..."}`: only the logged-in user's own id and email, never the password hash |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
+
+### Frontend files (Phase 5)
+
+The pages are served by the app itself from `jiggly-pocket/src/main/resources/static/`. Open
+`http://localhost:8080/` (mode A) or `http://localhost:8081/` (mode B) in the browser.
+From another computer in the same network: `http://<this PC's IP>:8081/` (`ipconfig` shows the IP). Plain HTTP until Phase 6.
+
+#### Using the web UI
+1. `http://localhost:8081/` → **Create one** → email + password (8–128 characters, twice) → **Create account**.
+   You land on the login page with "Account created".
+2. Log in → **My files** page, top right "Logged in as <your email>" (from `GET /auth/me`).
+3. **Add a file**: choose or drop a PNG/JPG/GIF/PDF/TXT (max 10 MB), optional description (max 500) → **Upload & encrypt**.
+   The list on the right refreshes: numbered `.01 .02 ...`, newest first, with title, description and date.
+4. **Download** saves the original file (served as `application/octet-stream` attachment).
+   **Delete** asks for confirmation, then removes the row and the encrypted file.
+5. **Log out** ends the session; opening `/files.html` afterwards sends you back to the login page.
+
+#### Security checks in the UI
+| Test | How | Expected |
+|---|---|---|
+| Wrong password | log in with a wrong password | red box "Invalid credentials" (the server's text) |
+| Passwords differ | register with two different passwords | "The two passwords are not the same.", nothing sent |
+| Email taken | register the same email again | "Email already registered" |
+| Fake image | upload a text file renamed to `fake.png` | "File content does not match its extension" (415) |
+| Not allowed type | upload a `.zip` or `.exe` | "File type not allowed: ..." (415) |
+| XSS in file name | in F12 → Console on `/files.html`, run `const d=new DataTransfer();d.items.add(new File(['hi'],'<img src=x onerror=alert(1)>.txt'));document.querySelector('#file-input').files=d.files`, type `<script>alert(1)</script>` as description, upload | the name and description are shown **as text**; no alert, no image |
+| No CSP errors | F12 → Console on every page | no "Content Security Policy" messages |
+| Pages without login | log out, open `/files.html` | redirected to the login page; `/files` and `/auth/me` answer 401 |
+| Nothing stored in the browser | F12 → Application → Local/Session Storage | empty; the session cookie is HttpOnly (JS can't read it) |
+
+#### Frontend code layout (see CLAUDE.md, Phase 5)
+`index.html` (login), `register.html`, `files.html`; `css/base.css` (theme variables), `css/components.css`;
+`js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
+`js/pages/*.js` (one module per page), `js/components/file-list.js`; icons in `img/*.svg`.
+
+Only GET on an explicit list is public (`SecurityConfig.PUBLIC_STATIC_FILES`): `/`, `/index.html`,
+`/register.html`, `/files.html`, `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/img/*.svg`.
+
+| Test | Command | Expected |
+|---|---|---|
+| Page without login, with security headers | `curl.exe -i http://localhost:8080/` | 200, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` |
+| Stylesheet / logo without login | `curl.exe -i http://localhost:8080/css/base.css` and `/img/logo.svg` | 200 |
+| Listed path, file missing | `curl.exe -i http://localhost:8080/js/pages/missing.js` | 404, not 401 and never 500 |
+| Path not on the list | `curl.exe -i http://localhost:8080/js/deep/x.js` or `/application.yaml` | 401 `{"error":"Not logged in"}` |
+| POST to a page | `curl.exe -i -X POST http://localhost:8080/index.html` | 403 (no CSRF token); with a token and no login: 401 |
+| API still closed | `curl.exe -i http://localhost:8080/files` | 401 |
+| No inline code in `static/` | `.\mvnw.cmd -pl jiggly-pocket -am test "-Dtest=NoInlineCodeTests" "-Dsurefire.failIfNoSpecifiedTests=false"` (no Docker needed) | green; it fails if any page gets inline `<script>`, `on...=`, `style=`, `innerHTML`, `localStorage`, CDN links, ... |
+| No CSP errors | open the page, F12 → Console | no "Content Security Policy" errors |
 
 ## 8. Look at the database
 

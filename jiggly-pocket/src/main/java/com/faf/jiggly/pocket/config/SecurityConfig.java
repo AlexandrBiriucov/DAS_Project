@@ -27,6 +27,18 @@ import java.io.IOException;
 @EnableWebSecurity
 public class SecurityConfig {
 
+    /**
+     * The frontend files anyone may GET without login (served from src/main/resources/static).
+     * An explicit list, never "/**": a new page or asset folder must be added here on purpose.
+     * The pages hold no user data; they get it from the API, which still requires login.
+     */
+    static final String[] PUBLIC_STATIC_FILES = {
+            "/", "/index.html", "/register.html", "/files.html",
+            "/css/*.css",
+            "/js/*.js", "/js/pages/*.js", "/js/components/*.js",
+            "/img/*.svg",
+    };
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    SecurityContextRepository securityContextRepository,
@@ -35,7 +47,8 @@ public class SecurityConfig {
                  http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/auth/csrf").permitAll()
-                      
+                        // frontend files: GET only; POST/PUT/DELETE on these paths still need login + CSRF
+                        .requestMatchers(HttpMethod.GET, PUBLIC_STATIC_FILES).permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())   // deny by default
 

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My files — Jiggly</title>
+    <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <script type="module" src="/js/pages/files.js"></script>
+</head>
+<body>
+<header class="topbar">
+    <div class="container topbar__inner">
+        <a class="brand" href="/files.html"><img src="/img/logo.svg" alt="" width="28" height="28"><span>Jiggly</span></a>
+        <div class="topbar__user">
+            <span class="topbar__label muted">Logged in as</span>
+            <strong id="user-email" class="topbar__email"></strong>
+            <button id="logout-button" class="btn btn--small" type="button">Log out</button>
+        </div>
+    </div>
+</header>
+
+<main class="container app">
+    <section class="app__head">
+        <p class="kicker">Your vault</p>
+        <h1 class="display">My files</h1>
+        <p class="muted">Everything here is stored encrypted. Only you can see this list.</p>
+    </section>
+
+    <div class="app__grid">
+        <section class="card">
+            <p class="kicker">Upload</p>
+            <h2>Add a file</h2>
+            <p id="upload-info" class="alert alert--success" role="status" hidden></p>
+            <p id="upload-error" class="alert alert--error" role="alert" hidden></p>
+            <form id="upload-form" class="form">
+                <label id="dropzone" class="dropzone">
+                    <img src="/img/icon-upload.svg" alt="" width="34" height="34">
+                    <span id="file-name" class="dropzone__name">Choose a file or drop it here</span>
+                    <span class="muted small">PNG, JPG, GIF, PDF or TXT · up to 10 MB</span>
+                    <input id="file-input" class="dropzone__input" type="file" name="file" required
+                           accept=".png,.jpg,.jpeg,.gif,.pdf,.txt">
+                </label>
+                <label class="field">
+                    <span class="field__label">Description <span id="description-counter" class="muted">0 / 500</span></span>
+                    <textarea name="description" maxlength="500" rows="3" placeholder="Optional"></textarea>
+                </label>
+                <button class="btn btn--primary btn--block" type="submit">Upload &amp; encrypt</button>
+            </form>
+        </section>
+
+        <section>
+            <div class="files__head">
+                <h2>Stored files</h2>
+                <span id="file-count" class="badge">0</span>
+            </div>
+            <p id="list-error" class="alert alert--error" role="alert" hidden></p>
+            <p id="files-loading" class="muted">Loading…</p>
+            <ol id="file-list" class="file-list"></ol>
+            <p id="files-empty" class="empty" hidden>No files yet. Upload your first one.</p>
+        </section>
+    </div>
+</main>
+</body>
+</html>

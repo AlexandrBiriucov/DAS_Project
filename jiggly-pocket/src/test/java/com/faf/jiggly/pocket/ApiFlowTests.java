@@ -234,6 +234,32 @@ class ApiFlowTests {
         assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);   // session destroyed
     }
 
+    @Test
+    void meReturnsOnlyMyOwnIdAndEmail() throws Exception {
+        var alice = newClient();
+        var aliceEmail = uniqueEmail();
+        var aliceId = extractId(register(alice, aliceEmail, PASSWORD));
+        login(alice, aliceEmail.toUpperCase(), PASSWORD);   // email is case-insensitive
+
+        var bob = newClient();
+        var bobEmail = uniqueEmail();
+        register(bob, bobEmail, PASSWORD);
+        login(bob, bobEmail, PASSWORD);
+
+        var me = json(get(alice, "/auth/me"));
+        assertThat(me.get("id").asString()).isEqualTo(aliceId);
+        assertThat(me.get("email").asString()).isEqualTo(aliceEmail);   // the stored (lower-case) email
+        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email");   // never the password hash
+
+        assertThat(json(get(bob, "/auth/me")).get("email").asString()).isEqualTo(bobEmail);
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        var names = new ArrayList<String>();
+        node.propertyNames().forEach(names::add);
+        return names;
+    }
+
     // ---------- upload and download ----------
 
     @Test

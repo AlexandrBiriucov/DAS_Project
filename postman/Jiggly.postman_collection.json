@@ -174,7 +174,7 @@
                 "me"
               ]
             },
-            "description": "Returns the logged-in user's id."
+            "description": "Returns the logged-in user's own id and email (from the session). Never the password hash."
           },
           "event": [
             {
@@ -182,7 +182,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Only id and email', () => pm.expect(Object.keys(pm.response.json()).sort()).to.eql(['email', 'id']));"
                 ]
               }
             }

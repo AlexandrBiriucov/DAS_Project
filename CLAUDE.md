@@ -67,7 +67,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 2. **Spring Security** — DONE: session-based auth, CSRF, security headers (CSP, X-Frame-Options, nosniff); global error handler without stack traces; `@Valid` input validation with max lengths
 3. **Database** — DONE: Postgres 17 in compose (loopback only, volume, healthcheck), Flyway `V1__init.sql`, JPA adapters for both repository ports (in-memory repos removed), Testcontainers for all Spring tests, uploads in the `uploads` volume owned by `spring`, full `docker compose up --build` on port 8081
 4. **Features** — DONE: list my files (`GET /files`), delete file (`DELETE /files/{id}`, row + encrypted file); 4.3 (real content type on download) skipped, see below
-5. **Frontend**: plain HTML/JS in `static/` (login, register, my files); render user data with `textContent`, never `innerHTML`; send CSRF token. The CSP (`default-src 'self'`) blocks inline JavaScript: no `<script>` blocks inside HTML, no `onclick=` attributes, no inline styles — all JS in separate `.js` files using `addEventListener`, all CSS in `.css` files. Do not loosen the CSP (no `'unsafe-inline'`).
+5. **Frontend** — 5.1–5.7 DONE (see Phase 5 below), 5.8 open: plain HTML/JS in `static/` (login, register, my files); render user data with `textContent`, never `innerHTML`; send CSRF token. The CSP (`default-src 'self'`) blocks inline JavaScript: no `<script>` blocks inside HTML, no `onclick=` attributes, no inline styles — all JS in separate `.js` files using `addEventListener`, all CSS in `.css` files. Do not loosen the CSP (no `'unsafe-inline'`).
 6. **HTTPS**: nginx container with self-signed cert, HTTP→HTTPS redirect, HSTS, cookie `secure: true`, only nginx exposed
 7. **Hardening**: login rate limiting, audit log, README
 Later/optional: MinIO storage adapter (implements `FileStorage`), file sharing, change password.
@@ -77,6 +77,43 @@ Later/optional: MinIO storage adapter (implements `FileStorage`), file sharing, 
 - 4.2 `DELETE /files/{id}` — DONE: owner check like download ("not found", "not yours", invalid id → 404 `{"error":"Not found"}`), 204 with no body on success, CSRF required (403 without the header). `DocumentService.deleteDocument` deletes the database row first (committed), then the encrypted file: once the row is gone the file is gone for everyone; a failure afterwards only leaves an unreadable orphan file, never a row pointing to nothing. An already-missing encrypted file still gets its row deleted (logged with the document id only).
 - 4.3 real content type on download — SKIPPED: the original file name comes from `Content-Disposition: attachment; filename=...`, so downloads stay `application/octet-stream` (also the safer choice: the browser never renders stored content).
 - Postman: "List my files", the delete requests and demos (folder 5 "Alice: delete her file" runs after Bob's attempts, because Postman has one cookie jar).
+
+## Phase 5 (frontend) — 5.1–5.7 DONE, 5.8 open
+Status: working UI (login, register, my files with upload/download/delete, logout) in the template's look.
+`GET /auth/me` returns `{id, email}` (email kept in `AuthenticatedUser` from login; test `meReturnsOnlyMyOwnIdAndEmail`).
+Tests: `StaticPagesTests` (public files, headers, nothing else opened), `NoInlineCodeTests` (scanner guard).
+Checked by hand in the browser: XSS file name and HTML description shown as text, no CSP errors, fake .png → 415.
+
+Work only on the git branch `frontend` (check with `git branch --show-current` before each step). Never commit; the user reviews and commits.
+
+Same-origin pages served by Spring Boot from `jiggly-pocket/src/main/resources/static/`. No framework, no build tool, no CDN (the CSP `default-src 'self'` would block it anyway).
+
+Look (from the user's template, a dark presentation theme): dark background (near-black / graphite panels), one teal-green accent (`--accent`, used for icons, thin lines, active states and the primary button), white text with grey secondary text; headings bold, UPPERCASE, condensed (system font `Bahnschrift` → `Arial Narrow` → sans-serif, no downloaded fonts); small accent "kicker" label above headings; numbered items `.01 .02 .03` in large dim digits; thin outlined icons (inline SVG files in `img/`, never icon fonts from a CDN); rounded-pill outline buttons, the primary one filled with the accent. All colors, fonts and spacing are CSS custom properties in `css/base.css`; components never hardcode colors.
+
+Layout of `static/` (made to grow — a new feature adds files, it does not rewrite old ones):
+- pages: `index.html` (login, also served at `/`), `register.html`, `files.html`. Each page loads `css/base.css`, `css/components.css` and exactly one entry script `<script type="module" src="/js/pages/<page>.js">`.
+- `js/api.js` — the only place that calls `fetch` (same-origin credentials, CSRF header on non-GET, `{"error"}` → `ApiError` with status and server message, 401 → login page). One small function per endpoint (`api.login`, `api.listFiles`, ...); a new endpoint = one new function.
+- `js/dom.js` — the only way to build DOM: `el(tag, {class, text, attrs}, ...children)` sets text with `textContent` and refuses `on*` attributes; plus helpers (`clear`, `showError`, `formatDate`).
+- `js/pages/<page>.js` — one ES module per page: wires its form/buttons with `addEventListener`, uses `api` and `dom`, nothing global.
+- `js/components/<name>.js` — reusable pieces used by several pages (e.g. file list, header), added when a second page needs them.
+- `SecurityConfig` permits GET only on the listed pages and on `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/img/*.svg` (one list in one place). A new page = add it to that list + its test.
+
+Rules for every step:
+- No inline JS or CSS: no `<script>` without `src`, no `on...=` attributes, no `style=` attributes or `<style>` blocks. All JS in `.js` files with `addEventListener`, all CSS in `.css` files. Never loosen the CSP.
+- User data (email, file names, descriptions, error messages) goes into the page only with `textContent` / `createElement`, never `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write`.
+- Every non-GET request sends `X-XSRF-TOKEN` (read from the `XSRF-TOKEN` cookie); after logout, call `GET /auth/csrf` again.
+- Show the server's `{"error": "..."}` text to the user. Never invent or hide security errors in the client. The client does convenience checks only; the server is the real check.
+- Nothing sensitive in `localStorage`/`sessionStorage`, URLs or `console.log` (the session cookie is HttpOnly; JS never needs it).
+
+Steps:
+- 5.1 Static files reachable — `SecurityConfig`: `permitAll` for GET on the page files and their `.css`/`.js`/`.svg` only (an explicit list, not `/**`, see the layout above); everything else stays deny by default. Placeholder `index.html`. Tests: the pages are 200 without login and carry the security headers (CSP, X-Frame-Options, nosniff); `/files` is still 401; POST to a static path is still blocked. Add a "no inline code" test that scans `static/` for inline scripts, `on...=` handlers, `style` attributes and `innerHTML`-style sinks, and fails the build if it finds one (guards every later step).
+- 5.2 Shared client code — `js/api.js` (fetch wrapper: same-origin credentials, CSRF header on non-GET, JSON errors turned into messages, 401 → go to the login page), `js/dom.js` (safe element builder), `css/base.css` (theme variables, layout) and `css/components.css` (buttons, forms, cards, numbered list, alerts) in the template's look.
+- 5.3 Register and login pages — forms with `required`/`maxlength` matching the server limits (email 254, password 8–128); show the server's error text; after login go to the files page; after register go to login.
+- 5.4 (optional, backend) `GET /auth/me` also returns the user's own email, so the page can show "Logged in as ...". Test: only the logged-in user's email, 401 without login. Update Postman.
+- 5.5 My files page — on load call `/auth/me` (401 → login page); list files from `GET /files` (title, description, date) built with `textContent`; logout button (`POST /auth/logout`, then new CSRF token, then login page).
+- 5.6 Upload — form with file + description (`maxlength` 500); `POST /files/upload` as multipart with the CSRF header; show 400/413/415 messages; refresh the list after success.
+- 5.7 Download and delete — download as a normal link to `/files/{id}` (attachment, `octet-stream`); delete with `fetch` DELETE + CSRF header after a confirm dialog; refresh the list; 404 shown as "Not found".
+- 5.8 Security check of the frontend — upload a file named like `<img src=x onerror=alert(1)>.txt` and a description with HTML, check they show as plain text; browser console shows no CSP violations; rerun ZAP through the browser/Postman; update `TESTING.md` (how to use the UI) and the threat model notes.
 
 OWASP ZAP: the Postman collection is sent through ZAP as a proxy (ZAP on port 8090, because the app uses 8080/8081), then an active scan. Findings are in "Threat model notes" below.
 
