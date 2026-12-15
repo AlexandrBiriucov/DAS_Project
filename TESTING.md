@@ -59,7 +59,7 @@ Good to know:
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 169, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 173, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -82,6 +82,13 @@ java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
 `Successfully applied 1 migration`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
+
+**Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
+Change a file in `static\`, refresh the browser, done (no rebuild):
+
+```powershell
+java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar --spring.web.resources.static-locations=file:jiggly-pocket/src/main/resources/static/
+```
 
 ## 3B. Start the full stack in Docker (mode B, port 8081)
 
@@ -290,6 +297,8 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | POST without CSRF token | `curl.exe -i -H "Content-Type: application/json" --data-binary "@bob.json" http://localhost:8080/auth/register` | 403 `{"error":"Forbidden"}` |
 | Upload without CSRF token (logged in) | `curl.exe -i -b alice-cookies.txt -F "file=@secret.txt" http://localhost:8080/files/upload` | 403 |
 | Download without login | `curl.exe -i http://localhost:8080/files/PASTE_ID` | 401 `{"error":"Not logged in"}`, no redirect |
+| Start page without login | `curl.exe -i http://localhost:8080/` | 200, HTML, with the `Content-Security-Policy` header |
+| Frontend folder is public, the API isn't | `curl.exe -i http://localhost:8080/js/nothing.js`, then `curl.exe -i http://localhost:8080/files` | 404 (allowed, but no such file), then 401 |
 | Unknown URL without login | `curl.exe -i http://localhost:8080/whatever` | 401 (deny by default) |
 | Other user tries Alice's file | Register + log in Bob (as in step 5, with `bob.json` / `bob-cookies.txt`), then `curl.exe -i -b bob-cookies.txt http://localhost:8080/files/PASTE_ID` | 404 |
 | List without login | `curl.exe -i http://localhost:8080/files` | 401 `{"error":"Not logged in"}` |

@@ -37,6 +37,10 @@ public class SecurityConfig {
                         // second login step: not logged in yet, needs the pending-2FA marker from /auth/login
                         .requestMatchers(HttpMethod.POST, "/auth/2fa/verify").permitAll()
                         .requestMatchers(HttpMethod.GET, "/auth/csrf").permitAll()
+                        // frontend files (resources/static): the login page must open before anyone can log in.
+                        // They contain no user data; the data comes from the API, which stays protected below.
+                        .requestMatchers(HttpMethod.GET, "/", "/*.html", "/js/**", "/css/**", "/img/**",
+                                "/favicon.ico").permitAll()
                       
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())   // deny by default

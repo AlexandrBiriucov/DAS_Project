@@ -797,6 +797,52 @@ class ApiFlowTests {
         }
     }
 
+    // ---------- frontend files (resources/static) ----------
+
+    @Test
+    void startPageOpensWithoutLoginAndHasSecurityHeaders() throws Exception {
+        for (var path : new String[]{"/", "/index.html"}) {
+            var response = get(newClient(), path);
+            assertThat(response.statusCode()).as(path).isEqualTo(200);
+            assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(type ->
+                    assertThat(type).startsWith("text/html"));
+            assertThat(response.headers().firstValue("Content-Security-Policy")).hasValueSatisfying(csp ->
+                    assertThat(csp).contains("default-src 'self'").doesNotContain("unsafe-inline"));
+            assertThat(response.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        }
+    }
+
+    @Test
+    void frontendFoldersArePublic() throws Exception {
+        // files that don't exist: 404 shows the request got past the login check (a blocked path gives 401)
+        for (var path : new String[]{"/no-such-page.html", "/js/no-such.js", "/js/pages/no-such.js",
+                "/css/no-such.css", "/img/no-such.png"}) {
+            assertThat(get(newClient(), path).statusCode()).as(path).isEqualTo(404);
+        }
+    }
+
+    @Test
+    void publicFrontendFilesDoNotOpenAnythingElse() throws Exception {
+        var anonymous = newClient();
+        // the API, pages in other folders, and files that are not part of the frontend
+        for (var path : new String[]{"/files", "/auth/me", "/files/page.html", "/admin/page.html",
+                "/application.yaml", "/db/migration/V1__init.sql"}) {
+            assertThat(get(anonymous, path).statusCode()).as(path).isEqualTo(401);
+        }
+        // only reading is public
+        assertThat(postJson(anonymous, "/index.html", "{}").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void pathTraversalOutOfTheStaticFolderIsBlocked() throws Exception {
+        for (var path : new String[]{"/js/../../application.yaml", "/js/%2e%2e/%2e%2e/application.yaml",
+                "/js/..%2f..%2fapplication.yaml", "/js/..%5c..%5capplication.yaml"}) {
+            var response = get(newClient(), path);
+            assertThat(response.statusCode()).as(path).isBetween(400, 499);
+            assertThat(body(response)).as(path).doesNotContain("encryption-key");
+        }
+    }
+
     // ---------- input validation limits ----------
 
     @Test
