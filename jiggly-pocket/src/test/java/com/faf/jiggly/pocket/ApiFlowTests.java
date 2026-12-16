@@ -249,7 +249,7 @@ class ApiFlowTests {
         var me = json(get(alice, "/auth/me"));
         assertThat(me.get("id").asString()).isEqualTo(aliceId);
         assertThat(me.get("email").asString()).isEqualTo(aliceEmail);   // the stored (lower-case) email
-        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email");   // never the password hash
+        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "twoFactorEnabled");   // never the hash
 
         assertThat(json(get(bob, "/auth/me")).get("email").asString()).isEqualTo(bobEmail);
     }
@@ -820,6 +820,18 @@ class ApiFlowTests {
             assertThat(response.statusCode()).as(text).isEqualTo(expected[i]);
             assertThat(text).startsWith("{\"error\":");
             assertThat(text).doesNotContain("Exception", "trace", "at com.", "at org.", "jackson", "springframework");
+        }
+    }
+
+    // ---------- frontend files (resources/static) ----------
+
+    @Test
+    void pathTraversalOutOfTheStaticFolderIsBlocked() throws Exception {
+        for (var path : new String[]{"/js/../../application.yaml", "/js/%2e%2e/%2e%2e/application.yaml",
+                "/js/..%2f..%2fapplication.yaml", "/js/..%5c..%5capplication.yaml"}) {
+            var response = get(newClient(), path);
+            assertThat(response.statusCode()).as(path).isBetween(400, 499);
+            assertThat(body(response)).as(path).doesNotContain("encryption-key");
         }
     }
 

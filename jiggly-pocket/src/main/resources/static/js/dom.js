@@ -88,11 +88,6 @@ export function formatDate(iso) {
     return Number.isNaN(date.getTime()) ? "" : DATE_FORMAT.format(date);
 }
 
-/** 1 -> ".01", like the numbered blocks of the design. */
-export function formatIndex(index) {
-    return `.${String(index).padStart(2, "0")}`;
-}
-
 export function formatBytes(bytes) {
     if (bytes < 1024) {
         return `${bytes} B`;

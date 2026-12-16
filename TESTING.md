@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 4 done + ZAP fix T14; Phase 5 frontend: steps 5.1–5.7 — working web UI)
+# How to run and test Jiggly (current state: Phase 2FA done in the API; Phase 5 frontend: login, register, my files — new dashboard look; 2FA not in the web UI yet)
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -59,7 +59,7 @@ Good to know:
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 93, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 182, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -82,6 +82,13 @@ java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
 `Successfully applied 1 migration`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
+
+**Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
+Change a file in `static\`, refresh the browser, done (no rebuild):
+
+```powershell
+java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar --spring.web.resources.static-locations=file:jiggly-pocket/src/main/resources/static/
+```
 
 ## 3B. Start the full stack in Docker (mode B, port 8081)
 
@@ -186,6 +193,103 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 - The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
   `docker compose exec jiggly-pocket ls /data/uploads`.
 
+### 2FA: the authenticator app (read this first)
+
+2FA (two-factor authentication) = password **plus** a 6-digit code from a phone app. The code is TOTP (RFC 6238):
+app and server share one secret, and both compute `HMAC-SHA1(secret, seconds since 1970 / 30)` → 6 digits.
+Nothing is sent to the phone; a new code appears every 30 seconds.
+
+1. Install an app: Google Authenticator, Microsoft Authenticator or Aegis (Android, open source).
+2. `POST /auth/2fa/setup` (below, or Postman folder 6) answers with `secret` and `otpauthUrl`.
+3. Add it to the app, one of:
+   - **Type the key (simplest):** app → **+** → **Enter a setup key** → any account name (e.g. `Jiggly alice`),
+     key = the 32-character `secret`, type **Time based**.
+   - **QR code, made on your own PC** (needs the Python package `qrcode`, downloaded by pip from PyPI):
+     ```powershell
+     python -m pip install "qrcode[pil]"
+     python -c "import qrcode,sys; qrcode.make(sys.argv[1]).save('totp-qr.png')" "PASTE_THE_otpauthUrl_HERE"
+     start totp-qr.png
+     ```
+     Scan it with the app (**+** → **Scan a QR code**), then `Remove-Item totp-qr.png` (it contains the secret).
+   - **Never** paste the secret or the `otpauthUrl` into an online QR-code website: whoever runs it could make
+     Alice's codes forever.
+4. `POST /auth/2fa/confirm` with the code the app shows **now** turns 2FA on.
+
+Good to know:
+- A code is valid for about 90 seconds (the server accepts the previous, current and next 30-second step).
+- **Each code works only once** (replay protection): after confirm or a login, wait for the next code.
+- `401 Invalid code` with a fresh code: the phone's clock is off (turn on automatic time) or the code ran out
+  while typing (use the next one).
+- After `disable`, delete the Jiggly entry in the app: the next setup creates a new secret.
+
+### 2FA: turn it on (`POST /auth/2fa/setup`, `POST /auth/2fa/confirm`)
+
+Needs Alice logged in (step 5) and an authenticator app on your phone (Google/Microsoft Authenticator, Aegis).
+
+```powershell
+curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/2fa/setup
+```
+Expected: `200 {"otpauthUrl":"otpauth://totp/Jiggly:alice%40test.com?secret=...","secret":"<32 letters/digits>"}`
+and `Cache-Control: no-cache, no-store, ...`. In the app choose "enter a setup key", type the `secret`
+(type "time-based"). The database now has an encrypted `totp_pending_secret`; 2FA is not on yet.
+
+```powershell
+'{"code":"123456"}' | Set-Content code.json
+curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" --data-binary "@code.json" http://localhost:8080/auth/2fa/confirm
+```
+Replace `123456` with the code the app shows right now (it changes every 30 seconds). Expected: `204` with the right code; `400 {"error":"Invalid code"}`
+with a wrong one; `400 {"error":"Code must be exactly 6 digits"}` for anything that isn't 6 digits.
+Then `curl.exe -s -b alice-cookies.txt http://localhost:8080/auth/me` shows `"twoFactorEnabled":true`, and setup again
+gives `409 {"error":"2FA is already enabled"}`.
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_enabled, totp_secret, totp_pending_secret from users;"
+```
+Expected for Alice: `totp_enabled = t`, `totp_secret` is Base64 gibberish (encrypted), never the secret the app shows.
+
+To start over, turn it off with the `disable` endpoint (next section), or by hand in the database:
+`docker compose exec postgres psql -U jiggly -d jiggly -c "update users set totp_enabled = false, totp_secret = null, totp_pending_secret = null, totp_last_step = null where email = 'alice@test.com';"`
+
+### 2FA: log in with a code (`POST /auth/login`, then `POST /auth/2fa/verify`)
+
+With 2FA on for Alice (previous section), log in again with a fresh cookie file:
+
+```powershell
+curl.exe -s -c alice2fa.txt http://localhost:8080/auth/csrf
+curl.exe -i -b alice2fa.txt -c alice2fa.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice2fa.txt)" --data-binary "@alice.json" http://localhost:8080/auth/login
+curl.exe -i -b alice2fa.txt http://localhost:8080/auth/me
+```
+Expected: `200 {"twoFactorRequired":true}` (no `id`: not logged in yet), then `/auth/me` gives `401`.
+Put the code the app shows **now** into `code.json` and send it within 30 seconds:
+
+```powershell
+'{"code":"123456"}' | Set-Content code.json
+curl.exe -i -b alice2fa.txt -c alice2fa.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice2fa.txt)" --data-binary "@code.json" http://localhost:8080/auth/2fa/verify
+curl.exe -i -b alice2fa.txt http://localhost:8080/auth/me
+```
+Expected: `200 {"id":"..."}` with a new `JSESSIONID` and a new `XSRF-TOKEN` cookie, then `/auth/me` gives `200`.
+A wrong code gives `401 {"error":"Invalid code"}` (still logged out); verify without the password step gives
+`401 {"error":"Log in first"}`. Users without 2FA log in exactly as before (`200 {"id":"..."}`).
+
+Limits:
+- 5 wrong codes per password step: the 5th answers `401 Invalid code`, after that even the right code gives
+  `401 {"error":"Log in first"}`; log in with the password again for 5 new tries.
+- The pending login expires 5 minutes after the password step (`401 {"error":"Log in first"}`).
+- Each code works only once: send the same code again (after logging out and in) → `401 Invalid code`.
+  Wait for the app's next code (up to 30 seconds).
+
+### 2FA: turn it off (`POST /auth/2fa/disable`)
+
+Needs the session, the password **and** a new code from the app:
+
+```powershell
+'{"password":"supersecret123","code":"123456"}' | Set-Content disable.json
+curl.exe -i -b alice2fa.txt -c alice2fa.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice2fa.txt)" --data-binary "@disable.json" http://localhost:8080/auth/2fa/disable
+```
+Expected: `204`; `/auth/me` shows `"twoFactorEnabled":false`; `totp_secret` in the database is empty; the next
+login is one step again. Wrong password or code: `401 {"error":"Invalid password or code"}` (doesn't say which).
+2FA not on: `409 {"error":"2FA is not enabled"}`.
+
 ## 7. Security checks
 
 | Test | Command | Expected |
@@ -193,6 +297,8 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 | POST without CSRF token | `curl.exe -i -H "Content-Type: application/json" --data-binary "@bob.json" http://localhost:8080/auth/register` | 403 `{"error":"Forbidden"}` |
 | Upload without CSRF token (logged in) | `curl.exe -i -b alice-cookies.txt -F "file=@secret.txt" http://localhost:8080/files/upload` | 403 |
 | Download without login | `curl.exe -i http://localhost:8080/files/PASTE_ID` | 401 `{"error":"Not logged in"}`, no redirect |
+| Start page without login | `curl.exe -i http://localhost:8080/` | 200, HTML, with the `Content-Security-Policy` header |
+| Frontend folder is public, the API isn't | `curl.exe -i http://localhost:8080/js/nothing.js`, then `curl.exe -i http://localhost:8080/files` | 404 (allowed, but no such file), then 401 |
 | Unknown URL without login | `curl.exe -i http://localhost:8080/whatever` | 401 (deny by default) |
 | Other user tries Alice's file | Register + log in Bob (as in step 5, with `bob.json` / `bob-cookies.txt`), then `curl.exe -i -b bob-cookies.txt http://localhost:8080/files/PASTE_ID` | 404 |
 | List without login | `curl.exe -i http://localhost:8080/files` | 401 `{"error":"Not logged in"}` |
@@ -203,6 +309,13 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 | Wrong password | Change the password in `alice.json`, log in | 401 `{"error":"Invalid credentials"}` |
 | Invalid input | Register with a 7-character password, or upload with a description over 500 characters | 400 JSON |
 | Several validation errors at once | Register with `{"email":"short@test.com AND 1=2 --","password":"1234567"}` several times | always 400 `{"error":"Invalid email"}` (fields checked in a fixed order: email, password, description) |
+| 2FA endpoints without login | `curl.exe -s -c anon.txt http://localhost:8080/auth/csrf`, then `curl.exe -i -X POST -b anon.txt -H "X-XSRF-TOKEN: $(Get-Xsrf anon.txt)" http://localhost:8080/auth/2fa/setup` | 401 `{"error":"Not logged in"}` |
+| 2FA setup without CSRF token (logged in) | `curl.exe -i -X POST -b alice-cookies.txt http://localhost:8080/auth/2fa/setup` | 403, no pending secret created |
+| 2FA: protected endpoints after the password step | log in a 2FA user, then `curl.exe -i -b alice2fa.txt http://localhost:8080/files` | 401: the password alone is not a login |
+| 2FA: code without password step | fresh cookie file + CSRF token, then `POST /auth/2fa/verify` with a valid code | 401 `{"error":"Log in first"}` |
+| 2FA: brute force the code | after the password step, send 6 wrong codes | 5× `401 Invalid code`, then `401 Log in first` (also with the right code) |
+| 2FA: replay a code | log in with a code, log out, log in again with the same code | 401 `Invalid code` |
+| 2FA: disable with stolen session only | `POST /auth/2fa/disable` with a wrong password | 401 `Invalid password or code`, 2FA stays on |
 | Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
 | NUL byte in email (ZAP T14) | `'{"email":"a\u0000b@test.com","password":"supersecret123"}' \| Set-Content nul.json`, then `curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" --data-binary "@nul.json" http://localhost:8080/auth/login` (same for `/auth/register`) | 400 `{"error":"Email must not contain control characters"}`, never 500; app log: one `WARN Client error 400 ...` line, no stack trace, no email |
 | Broken multipart upload (ZAP T14) | `curl.exe -i -b alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: multipart/form-data; boundary=xyz" --data-binary "garbage" http://localhost:8080/files/upload` | 400 `{"error":"Bad request"}`, never 500 |
@@ -210,7 +323,7 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 | File encrypted on disk (mode A) | Open the newest file in `C:\DAS_Project\uploads\` in Notepad | Gibberish, no "hello" |
 | File encrypted on disk (mode B) | `docker compose exec jiggly-pocket sh -c "ls /data/uploads; grep -l hello /data/uploads/* || echo no-plaintext"` | UUID names, then `no-plaintext` |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
-| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@..."}`: only the logged-in user's own id and email, never the password hash |
+| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
 
 ### Frontend files (Phase 5)
@@ -222,12 +335,14 @@ From another computer in the same network: `http://<this PC's IP>:8081/` (`ipcon
 #### Using the web UI
 1. `http://localhost:8081/` → **Create one** → email + password (8–128 characters, twice) → **Create account**.
    You land on the login page with "Account created".
-2. Log in → **My files** page, top right "Logged in as <your email>" (from `GET /auth/me`).
-3. **Add a file**: choose or drop a PNG/JPG/GIF/PDF/TXT (max 10 MB), optional description (max 500) → **Upload & encrypt**.
-   The list on the right refreshes: numbered `.01 .02 ...`, newest first, with title, description and date.
-4. **Download** saves the original file (served as `application/octet-stream` attachment).
-   **Delete** asks for confirmation, then removes the row and the encrypted file.
-5. **Log out** ends the session; opening `/files.html` afterwards sends you back to the login page.
+2. Log in → **My files** page: menu on the left with your email at the bottom (from `GET /auth/me`), upload and security cards on the right.
+3. **Add a file**: choose or drop a PNG/JPG/GIF/PDF/TXT (max 10 MB), optional description (max 500, one line) → **Upload**.
+   The list refreshes, newest first, with an icon per file type, title, description and date.
+   **Search** filters by name and description; a click on a **file type** tile shows only that type, a second click shows all.
+4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
+   The **trash** icon asks for confirmation, then removes the row and the encrypted file.
+5. **Light theme / Dark theme** (menu, bottom) switches the colors; the choice is kept in this browser (cookie `theme`).
+6. **Log out** ends the session; opening `/files.html` afterwards sends you back to the login page.
 
 #### Security checks in the UI
 | Test | How | Expected |
@@ -243,9 +358,9 @@ From another computer in the same network: `http://<this PC's IP>:8081/` (`ipcon
 | Nothing stored in the browser | F12 → Application → Local/Session Storage | empty; the session cookie is HttpOnly (JS can't read it) |
 
 #### Frontend code layout (see CLAUDE.md, Phase 5)
-`index.html` (login), `register.html`, `files.html`; `css/base.css` (theme variables), `css/components.css`;
-`js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
-`js/pages/*.js` (one module per page), `js/components/file-list.js`; icons in `img/*.svg`.
+`index.html` (login), `register.html`, `files.html`; `css/base.css` (theme variables), `css/components.css`,
+`css/dashboard.css` (frame of the logged-in pages); `js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
+`js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list), `js/file-types.js`; icons in `img/*.svg`.
 
 Only GET on an explicit list is public (`SecurityConfig.PUBLIC_STATIC_FILES`): `/`, `/index.html`,
 `/register.html`, `/files.html`, `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/img/*.svg`.
@@ -271,7 +386,14 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway version `1`, `init`, `t`.
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
+`\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
+`totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_enabled, totp_secret is null as no_secret from users;"
+```
+Expected (2FA.1): every user has `totp_enabled = f` and `no_secret = t`: 2FA is off until the user turns it on (from 2FA.2).
 
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "select id, email, password_hash from users;"
@@ -338,6 +460,27 @@ Run the folders top to bottom (Postman has one cookie jar, so one session at a t
 | 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401 | as in each request's name |
 | 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
 | 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
+| 6. 2FA (Carol) | see below | as in each request's name |
+
+**Folder 6: 2FA demo.** Its own user Carol (`{{carolEmail}}`), so Alice and Bob keep logging in without a code.
+It needs an authenticator app (see "2FA: the authenticator app"). Run it **by hand**, one request at a time:
+every request that sends `{{totpCode}}` says "BEFORE SENDING": open the collection's **Variables** tab, put the
+code the app shows into `totpCode` (Current value), **Save**, then Send.
+
+1. Get CSRF token → Register Carol (201 or 409) → Login Carol → **2FA setup**: the Test Results show
+   `Secret for the app: ...` (also saved in `{{totpSecret}}`); add it to the app.
+2. Demo: confirm with wrong code -> 400 → Demo: code with letters -> 400 → **2FA confirm** (code 1) → Who am I
+   (`twoFactorEnabled: true`, no secret in the response) → Demo: setup when 2FA is on -> 409.
+3. Logout → Get CSRF token → Login Carol (password step: `{"twoFactorRequired":true}`) → Demo: Who am I after
+   password only -> 401 → Demo: verify with wrong code -> 401 → **2FA verify** (wait for code 2) → Who am I (200).
+4. Logout → Get CSRF token → Login (password step) → **Demo: replayed code -> 401** (leave `totpCode` as it is) →
+   Demo: wrong code until the limit (click Send 4 times) → **Demo: right code after 5 wrong codes -> 401**
+   (code 3: `{"error":"Log in first"}`).
+5. Get CSRF token → Login (password step) → 2FA verify (code 3 still works: it was refused above, not used) →
+   Demo: disable with wrong password -> 401 → **2FA disable** (wait for code 4) → Who am I (`twoFactorEnabled: false`).
+
+Then the folder can run again. If a run stopped half-way and "Login Carol" answers `{"twoFactorRequired":true}`,
+do step 5 first (or reset Carol with the SQL command in "2FA: turn it on", with `carol@test.com`).
 
 ## Troubleshooting
 

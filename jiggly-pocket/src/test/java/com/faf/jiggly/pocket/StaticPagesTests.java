@@ -68,9 +68,10 @@ class StaticPagesTests {
     @Test
     void pagesAndAssetsAreReachableWithoutLoginAndCarrySecurityHeaders() throws Exception {
         for (var path : List.of("/", "/index.html", "/register.html", "/files.html",
-                "/css/base.css", "/css/components.css",
+                "/css/base.css", "/css/components.css", "/css/dashboard.css",
                 "/js/api.js", "/js/dom.js", "/js/pages/login.js", "/js/pages/register.js", "/js/pages/files.js",
-                "/js/components/file-list.js", "/img/logo.svg")) {
+                "/js/theme.js", "/js/file-types.js", "/js/components/sidebar.js", "/js/components/theme-switch.js", "/js/components/type-tiles.js",
+                "/js/components/file-list.js", "/img/logo.svg", "/img/icon-files.svg")) {
             var response = get(path);
             assertThat(response.statusCode()).as("GET " + path).isEqualTo(200);
             assertSecurityHeaders(response);

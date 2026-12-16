@@ -5,26 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Create account — Jiggly</title>
     <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+    <script src="/js/theme.js"></script>
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/components.css">
     <script type="module" src="/js/pages/register.js"></script>
 </head>
 <body>
 <main class="auth">
-    <section class="auth__intro">
-        <a class="brand" href="/"><img src="/img/logo.svg" alt="" width="32" height="32"><span>Jiggly</span></a>
-        <p class="kicker">New here</p>
-        <h1 class="display">Create your<br>private vault.</h1>
-        <p class="lead muted">One account, one vault. Your password is stored only as a BCrypt hash,
-            your files only encrypted.</p>
-    </section>
-
     <section class="auth__panel">
         <div class="card">
             <p class="kicker">Sign up</p>
             <h2>Create account</h2>
             <p id="form-error" class="alert alert--error" role="alert" hidden></p>
-            <form id="register-form" class="form">
+            <form id="register-form" class="form" method="post">
                 <label class="field">
                     <span class="field__label">Email</span>
                     <input type="email" name="email" autocomplete="username" required maxlength="254">

@@ -1,6 +1,10 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -14,4 +18,15 @@ import java.util.UUID;
 interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, UUID> {
 
     Optional<UserJpaEntity> findByEmail(String email);
+
+    /**
+     * Replay protection in one atomic statement: stores the time step only if it is newer than the last accepted
+     * one. Postgres locks the row for the UPDATE, so two requests with the same code can't both get 1 back.
+     * Parameterized JPQL (:id, :step), never concatenated.
+     */
+    @Modifying
+    @Transactional
+    @Query("update UserJpaEntity u set u.totpLastStep = :step "
+            + "where u.id = :id and (u.totpLastStep is null or u.totpLastStep < :step)")
+    int acceptTimeStepIfNewer(@Param("id") UUID id, @Param("step") long step);
 }

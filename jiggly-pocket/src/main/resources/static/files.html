@@ -5,62 +5,72 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>My files — Jiggly</title>
     <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+    <script src="/js/theme.js"></script>
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/dashboard.css">
     <script type="module" src="/js/pages/files.js"></script>
 </head>
-<body>
-<header class="topbar">
-    <div class="container topbar__inner">
-        <a class="brand" href="/files.html"><img src="/img/logo.svg" alt="" width="28" height="28"><span>Jiggly</span></a>
-        <div class="topbar__user">
-            <span class="topbar__label muted">Logged in as</span>
-            <strong id="user-email" class="topbar__email"></strong>
-            <button id="logout-button" class="btn btn--small" type="button">Log out</button>
-        </div>
-    </div>
-</header>
+<body class="shell">
+<!-- filled by js/components/sidebar.js, the same on every page -->
+<nav id="sidebar" class="sidebar" aria-label="Main menu"></nav>
 
-<main class="container app">
-    <section class="app__head">
-        <p class="kicker">Your vault</p>
-        <h1 class="display">My files</h1>
-        <p class="muted">Everything here is stored encrypted. Only you can see this list.</p>
-    </section>
+<div class="dash">
+    <main class="dash__main">
+        <h1 class="dash__title">My files</h1>
 
-    <div class="app__grid">
-        <section class="card">
-            <p class="kicker">Upload</p>
-            <h2>Add a file</h2>
-            <p id="upload-info" class="alert alert--success" role="status" hidden></p>
-            <p id="upload-error" class="alert alert--error" role="alert" hidden></p>
-            <form id="upload-form" class="form">
-                <label id="dropzone" class="dropzone">
-                    <img src="/img/icon-upload.svg" alt="" width="34" height="34">
-                    <span id="file-name" class="dropzone__name">Choose a file or drop it here</span>
-                    <span class="muted small">PNG, JPG, GIF, PDF or TXT · up to 10 MB</span>
-                    <input id="file-input" class="dropzone__input" type="file" name="file" required
-                           accept=".png,.jpg,.jpeg,.gif,.pdf,.txt">
-                </label>
-                <label class="field">
-                    <span class="field__label">Description <span id="description-counter" class="muted">0 / 500</span></span>
-                    <textarea name="description" maxlength="500" rows="3" placeholder="Optional"></textarea>
-                </label>
-                <button class="btn btn--primary btn--block" type="submit">Upload &amp; encrypt</button>
-            </form>
+        <label class="search">
+            <span class="icon icon--search"></span>
+            <input id="search" class="search__input" type="search" placeholder="Search your files"
+                   aria-label="Search your files" autocomplete="off">
+        </label>
+
+        <section class="section">
+            <h2 class="section-title">File types</h2>
+            <div id="type-tiles" class="tiles"></div>
         </section>
 
-        <section>
+        <section class="section">
             <div class="files__head">
-                <h2>Stored files</h2>
+                <h2 class="section-title">Files</h2>
                 <span id="file-count" class="badge">0</span>
             </div>
             <p id="list-error" class="alert alert--error" role="alert" hidden></p>
             <p id="files-loading" class="muted">Loading…</p>
-            <ol id="file-list" class="file-list"></ol>
-            <p id="files-empty" class="empty" hidden>No files yet. Upload your first one.</p>
+            <ul id="file-list" class="file-list"></ul>
+            <p id="files-empty" class="empty" hidden></p>
         </section>
-    </div>
-</main>
+    </main>
+
+    <aside class="dash__side">
+        <section class="card section">
+            <h2 class="section-title">Add a file</h2>
+            <p id="upload-info" class="alert alert--success" role="status" hidden></p>
+            <p id="upload-error" class="alert alert--error" role="alert" hidden></p>
+            <form id="upload-form" class="form" method="post">
+                <label id="dropzone" class="dropzone">
+                    <span class="icon icon--upload"></span>
+                    <span id="file-name" class="dropzone__name">Choose a file or drop it here</span>
+                    <span class="muted small">PNG, JPG, GIF, PDF or TXT, up to 10 MB</span>
+                    <input id="file-input" class="dropzone__input" type="file" name="file" required
+                           accept=".png,.jpg,.jpeg,.gif,.pdf,.txt">
+                </label>
+                <label class="field">
+                    <span class="field__label">Description</span>
+                    <input name="description" maxlength="500" placeholder="Optional" autocomplete="off">
+                </label>
+                <button class="btn btn--primary btn--block" type="submit">Upload</button>
+            </form>
+        </section>
+
+        <section class="card section">
+            <h2 class="section-title">Security</h2>
+            <ul class="status-list">
+                <li><span class="icon icon--lock"></span>Files are encrypted</li>
+                <li id="two-factor"><span class="icon icon--phone"></span><span id="two-factor-text"></span></li>
+            </ul>
+        </section>
+    </aside>
+</div>
 </body>
 </html>

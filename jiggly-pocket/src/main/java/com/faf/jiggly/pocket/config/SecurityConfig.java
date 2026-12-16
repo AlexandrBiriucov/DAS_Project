@@ -46,6 +46,8 @@ public class SecurityConfig {
        
                  http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login").permitAll()
+                        // second login step: not logged in yet, needs the pending-2FA marker from /auth/login
+                        .requestMatchers(HttpMethod.POST, "/auth/2fa/verify").permitAll()
                         .requestMatchers(HttpMethod.GET, "/auth/csrf").permitAll()
                         // frontend files: GET only; POST/PUT/DELETE on these paths still need login + CSRF
                         .requestMatchers(HttpMethod.GET, PUBLIC_STATIC_FILES).permitAll()

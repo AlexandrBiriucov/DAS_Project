@@ -1,9 +1,11 @@
 /*
  * Jiggly theme: every color, font and size lives here as a variable.
  * Components (css/components.css) use only these variables, never raw colors.
- * Look: dark graphite, one teal-green accent, condensed uppercase headings.
+ * Two themes: dark (default, :root) and light (below), chosen with js/theme.js. A new color needs both values.
  */
 :root {
+    color-scheme: dark;   /* scrollbars and native form controls */
+
     --bg: #111315;
     --bg-soft: #16191c;
     --panel: #1b1f22;
@@ -19,14 +21,69 @@
     --danger-bg: rgba(255, 92, 108, 0.1);
     --success-bg: rgba(29, 233, 182, 0.1);
 
+    /* one color pair per file type (js/file-types.js): icon/text color and tile background */
+    --type-image: #b7b1f2;
+    --type-image-bg: #2b2855;
+    --type-pdf: #f2a1bc;
+    --type-pdf-bg: #4b1528;
+    --type-text: #6fd6b3;
+    --type-text-bg: #0a3d30;
+    --type-other: #c3ccd1;
+    --type-other-bg: #2c3237;
+
+    --on-accent: #111315;                      /* text on an accent-colored button */
+    --dots: rgba(255, 255, 255, 0.045);        /* background pattern */
+    --side-bg: #16191c;                        /* the menu has its own colors: dark in both themes */
+    --side-text: #f2f4f5;
+    --side-muted: #8b949a;
+    --side-hover: #22272b;
+
     --font-head: "Bahnschrift", "Arial Narrow", "Roboto Condensed", sans-serif;
     --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 
     --space: 1rem;
     --radius: 8px;
+    --radius-lg: 12px;
     --pill: 999px;
-    --max-width: 1180px;
     --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+/* light theme: only colors, everything else stays the same */
+:root[data-theme="light"] {
+    color-scheme: light;
+
+    --bg: #f1f5f7;
+    --bg-soft: #f6f9fa;
+    --panel: #ffffff;
+    --panel-2: #ffffff;
+    --line: #dbe4e7;
+    --text: #14282b;
+    --muted: #56686d;
+    --dim: #b3c2c7;
+    --accent: #0b7f68;
+    --accent-dark: #096a57;
+    --accent-glow: rgba(11, 127, 104, 0.16);
+    --danger: #c02a3c;
+    --danger-bg: rgba(192, 42, 60, 0.08);
+    --success-bg: rgba(11, 127, 104, 0.08);
+
+    --type-image: #534ab7;
+    --type-image-bg: #eeedfe;
+    --type-pdf: #993556;
+    --type-pdf-bg: #fbeaf0;
+    --type-text: #0f6e56;
+    --type-text-bg: #e1f5ee;
+    --type-other: #4a5a60;
+    --type-other-bg: #e6ecee;
+
+    --on-accent: #ffffff;
+    --dots: rgba(20, 40, 43, 0.06);
+    --side-bg: #0d3b3a;
+    --side-text: #ffffff;
+    --side-muted: #b5cccb;
+    --side-hover: #164c4a;
+
+    --shadow: 0 18px 40px rgba(20, 40, 43, 0.12);
 }
 
 *,
@@ -48,11 +105,9 @@ body {
 body {
     min-height: 100vh;
     background-color: var(--bg);
-    /* faint dot grid + accent glow, like the template's backgrounds (pure CSS, nothing loaded) */
-    background-image:
-        radial-gradient(circle at 85% -10%, var(--accent-glow), transparent 40%),
-        radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
-    background-size: auto, 22px 22px;
+    /* faint dot grid (pure CSS, nothing loaded) */
+    background-image: radial-gradient(var(--dots) 1px, transparent 1px);
+    background-size: 22px 22px;
     background-attachment: fixed;
     color: var(--text);
     font-family: var(--font-body);
@@ -115,15 +170,6 @@ a:hover {
     margin: 0 0 0.5rem;
 }
 
-.display {
-    font-size: clamp(2.6rem, 6vw, 4.4rem);
-}
-
-.lead {
-    font-size: 1.05rem;
-    max-width: 34rem;
-}
-
 .muted {
     color: var(--muted);
 }
@@ -132,67 +178,16 @@ a:hover {
     font-size: 0.82rem;
 }
 
-.container {
-    width: 100%;
-    max-width: var(--max-width);
-    margin: 0 auto;
-    padding: 0 calc(var(--space) * 1.5);
-}
-
-/* ---------- login / register layout: intro on the left, form card on the right ---------- */
+/* ---------- login / register layout: one form card in the middle of the screen ---------- */
 
 .auth {
     display: grid;
-    grid-template-columns: 1.15fr 1fr;
-    gap: calc(var(--space) * 4);
-    align-items: center;
-    max-width: var(--max-width);
+    place-items: center;
     min-height: 100vh;
-    margin: 0 auto;
-    padding: calc(var(--space) * 3) calc(var(--space) * 1.5);
-}
-
-.auth__intro {
-    border-left: 2px solid var(--accent);
-    padding-left: calc(var(--space) * 2);
+    padding: calc(var(--space) * 1.5);
 }
 
 .auth__panel {
     width: 100%;
     max-width: 26rem;
-    justify-self: end;
-}
-
-/* ---------- logged-in pages ---------- */
-
-.app {
-    padding-top: calc(var(--space) * 2.5);
-    padding-bottom: calc(var(--space) * 4);
-}
-
-.app__head {
-    margin-bottom: calc(var(--space) * 2);
-}
-
-.app__grid {
-    display: grid;
-    grid-template-columns: minmax(18rem, 24rem) 1fr;
-    gap: calc(var(--space) * 2);
-    align-items: start;
-}
-
-@media (max-width: 900px) {
-    .auth {
-        grid-template-columns: 1fr;
-        gap: calc(var(--space) * 2);
-    }
-
-    .auth__panel {
-        justify-self: stretch;
-        max-width: none;
-    }
-
-    .app__grid {
-        grid-template-columns: 1fr;
-    }
 }

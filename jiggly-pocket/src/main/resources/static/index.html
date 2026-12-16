@@ -5,44 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Log in — Jiggly</title>
     <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+    <script src="/js/theme.js"></script>
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/components.css">
     <script type="module" src="/js/pages/login.js"></script>
 </head>
 <body>
 <main class="auth">
-    <section class="auth__intro">
-        <a class="brand" href="/"><img src="/img/logo.svg" alt="" width="32" height="32"><span>Jiggly</span></a>
-        <p class="kicker">Encrypted file vault</p>
-        <h1 class="display">Your files.<br>Only yours.</h1>
-        <p class="lead muted">Upload documents and images. Every file is encrypted before it touches the disk,
-            and only you can see, download or delete it.</p>
-        <ul class="features">
-            <li class="feature">
-                <img class="feature__icon" src="/img/icon-lock.svg" alt="" width="30" height="30">
-                <h3>Encrypted at rest</h3>
-                <p class="muted">AES-256-GCM with a fresh random IV for every file.</p>
-            </li>
-            <li class="feature">
-                <img class="feature__icon" src="/img/icon-user.svg" alt="" width="30" height="30">
-                <h3>Private by design</h3>
-                <p class="muted">Nobody else can list, open or delete your files.</p>
-            </li>
-            <li class="feature">
-                <img class="feature__icon" src="/img/icon-shield.svg" alt="" width="30" height="30">
-                <h3>Checked uploads</h3>
-                <p class="muted">The real file type is read from the bytes, size is limited.</p>
-            </li>
-        </ul>
-    </section>
-
     <section class="auth__panel">
         <div class="card">
             <p class="kicker">Welcome back</p>
             <h2>Log in</h2>
             <p id="form-info" class="alert alert--success" role="status" hidden></p>
             <p id="form-error" class="alert alert--error" role="alert" hidden></p>
-            <form id="login-form" class="form">
+            <form id="login-form" class="form" method="post">
                 <label class="field">
                     <span class="field__label">Email</span>
                     <input type="email" name="email" autocomplete="username" required maxlength="254">

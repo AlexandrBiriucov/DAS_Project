@@ -1,0 +1,209 @@
+/*
+ * Layout of the logged-in pages: menu on the left, content in the middle, cards on the right.
+ * Every logged-in page uses the same frame (.shell), so the menu always looks the same.
+ */
+
+.shell {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    min-height: 100vh;
+}
+
+/* ---------- menu (filled by js/components/sidebar.js) ---------- */
+
+.sidebar {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    height: 100vh;
+    padding: 1.5rem 0.9rem;
+    border-right: 1px solid var(--line);
+    background: var(--side-bg);
+}
+
+.sidebar .brand {
+    color: var(--side-text);
+    padding: 0 0.7rem 1.5rem;
+}
+
+.sidebar__bottom {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: auto;
+}
+
+.sidebar__user {
+    margin: 0;
+    padding: 0 0.7rem;
+    color: var(--side-muted);
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
+}
+
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    width: 100%;
+    padding: 0.65rem 0.7rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--side-muted);
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.nav-item:hover {
+    background: var(--side-hover);
+    color: var(--side-text);
+    text-decoration: none;
+}
+
+.nav-item[aria-current="page"] {
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+/* ---------- content: main column + cards ---------- */
+
+.dash {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 19rem;
+    gap: calc(var(--space) * 2);
+    align-items: start;
+    width: 100%;
+    max-width: 80rem;
+    margin: 0 auto;
+    padding: calc(var(--space) * 2);
+}
+
+.dash__main,
+.dash__side {
+    display: grid;
+    gap: calc(var(--space) * 1.75);
+}
+
+.dash__side {
+    position: sticky;
+    top: calc(var(--space) * 2);
+    gap: var(--space);
+}
+
+.dash__title {
+    margin: 0;
+    font-size: 2.2rem;
+}
+
+.dash .card {
+    padding: 1.25rem;
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: none;
+}
+
+.section-title {
+    margin: 0;
+    font-family: var(--font-body);
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1.4;
+    text-transform: none;
+}
+
+.section {
+    display: grid;
+    gap: 0.8rem;
+}
+
+.status-list {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.92rem;
+}
+
+.status-list li {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.status-list .icon {
+    color: var(--accent);
+}
+
+.status-list .is-off .icon {
+    color: var(--muted);
+}
+
+/* ---------- smaller screens: cards above the list, then the menu on top ---------- */
+
+@media (max-width: 1100px) {
+    .dash {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dash__side {
+        position: static;
+        order: -1;
+    }
+}
+
+@media (max-width: 760px) {
+    .shell {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+    }
+
+    .sidebar {
+        position: static;
+        flex-flow: row wrap;
+        align-items: center;
+        height: auto;
+        padding: 0.7rem 1rem;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+    }
+
+    .sidebar .brand {
+        padding: 0 0.5rem 0 0;
+    }
+
+    .sidebar__bottom {
+        display: flex;
+        gap: 0;
+        margin: 0 0 0 auto;
+    }
+
+    .sidebar__user {
+        display: none;
+    }
+
+    .nav-item {
+        width: auto;
+    }
+
+    .dash {
+        padding: var(--space);
+    }
+}
+
+/* phones: theme switch and logout show only their icons (screen readers still read the text) */
+@media (max-width: 480px) {
+    .nav-item__label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}

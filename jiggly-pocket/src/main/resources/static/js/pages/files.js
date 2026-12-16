@@ -1,12 +1,10 @@
-// "My files" page (files.html): who am I, list, upload, download, delete, logout.
+// "My files" page (files.html): menu, search, file types, list, upload, delete.
 import { api } from "../api.js";
 import { renderFileList } from "../components/file-list.js";
+import { renderSidebar } from "../components/sidebar.js";
+import { renderTypeTiles } from "../components/type-tiles.js";
 import { $, formatBytes, hideMessage, setBusy, showMessage } from "../dom.js";
-
-const DESCRIPTION_MAX = 500;   // same limit as the server
-
-const emailLabel = $("#user-email");
-const logoutButton = $("#logout-button");
+import { fileTypeOf } from "../file-types.js";
 
 const uploadForm = $("#upload-form");
 const uploadButton = $("button[type=submit]", uploadForm);
@@ -16,29 +14,57 @@ const fileInput = $("#file-input");
 const fileName = $("#file-name");
 const dropzone = $("#dropzone");
 const description = uploadForm.elements.description;
-const counter = $("#description-counter");
 
+const search = $("#search");
+const tiles = $("#type-tiles");
 const list = $("#file-list");
 const listError = $("#list-error");
 const loading = $("#files-loading");
 const empty = $("#files-empty");
 const count = $("#file-count");
 
+let files = [];            // all files of the user, as the server sent them
+let chosenType = null;     // a file type id, or null for all types
+
 // ---------- list ----------
 
+/** Loads the list from the server and draws it. */
 async function refreshList() {
     hideMessage(listError);
     try {
-        const files = await api.listFiles();
-        renderFileList(list, files, { onDelete: deleteFile });
-        count.textContent = String(files.length);
-        empty.hidden = files.length > 0;
+        files = await api.listFiles();
+        draw();
     } catch (error) {
         showMessage(listError, error.message);
     } finally {
         loading.hidden = true;
     }
 }
+
+/** Draws the tiles and the files that match the search and the chosen type. Asks the server nothing. */
+function draw() {
+    if (!files.some((file) => fileTypeOf(file.title).id === chosenType)) {
+        chosenType = null;   // e.g. the last file of that type was just deleted
+    }
+    const text = search.value.trim().toLowerCase();
+    const visible = files.filter((file) =>
+        (chosenType === null || fileTypeOf(file.title).id === chosenType)
+        && `${file.title} ${file.description || ""}`.toLowerCase().includes(text));
+
+    renderTypeTiles(tiles, files, {
+        activeId: chosenType,
+        onSelect: (id) => {
+            chosenType = id;
+            draw();
+        },
+    });
+    renderFileList(list, visible, { onDelete: deleteFile });
+    count.textContent = String(visible.length);
+    empty.hidden = visible.length > 0;
+    empty.textContent = files.length === 0 ? "No files yet. Upload your first one." : "No files match.";
+}
+
+search.addEventListener("input", draw);
 
 // ---------- delete ----------
 
@@ -48,12 +74,12 @@ async function deleteFile(file, button) {
         return;
     }
     hideMessage(uploadInfo);
-    setBusy(button, true, "Deleting…");
+    button.disabled = true;
     try {
         await api.deleteFile(file.id);
     } catch (error) {
         showMessage(listError, error.message);   // e.g. "Not found"
-        setBusy(button, false);
+        button.disabled = false;
         return;
     }
     await refreshList();
@@ -66,12 +92,7 @@ function showChosenFile() {
     fileName.textContent = file ? `${file.name} (${formatBytes(file.size)})` : "Choose a file or drop it here";
 }
 
-function updateCounter() {
-    counter.textContent = `${description.value.length} / ${DESCRIPTION_MAX}`;
-}
-
 fileInput.addEventListener("change", showChosenFile);
-description.addEventListener("input", updateCounter);
 
 // drag & drop: only a visual highlight; the drop itself lands on the (invisible) file input
 for (const type of ["dragenter", "dragover"]) {
@@ -92,12 +113,11 @@ uploadForm.addEventListener("submit", async (event) => {
         return;
     }
 
-    setBusy(uploadButton, true, "Encrypting…");
+    setBusy(uploadButton, true, "Uploading…");
     try {
         await api.uploadFile(file, description.value.trim());
         uploadForm.reset();
         showChosenFile();
-        updateCounter();
         showMessage(uploadInfo, `"${file.name}" uploaded and encrypted.`, "success");
         await refreshList();
     } catch (error) {
@@ -105,17 +125,6 @@ uploadForm.addEventListener("submit", async (event) => {
         showMessage(uploadError, error.message);
     } finally {
         setBusy(uploadButton, false);
-    }
-});
-
-// ---------- logout ----------
-
-logoutButton.addEventListener("click", async () => {
-    setBusy(logoutButton, true, "Logging out…");
-    try {
-        await api.logout();
-    } finally {
-        window.location.assign("/");
     }
 });
 
@@ -128,7 +137,9 @@ async function start() {
     } catch {
         return;
     }
-    emailLabel.textContent = me.email;
+    renderSidebar($("#sidebar"), me);
+    $("#two-factor").classList.toggle("is-off", !me.twoFactorEnabled);
+    $("#two-factor-text").textContent = me.twoFactorEnabled ? "2FA is on" : "2FA is off";
     await refreshList();
 }
 
