@@ -332,12 +332,25 @@
 }
 
 .tile__label {
-    font-weight: 600;
+    font-weight: 400;
 }
 
 .tile__count {
     font-size: 0.85rem;
+
 }
+
+
+/* tiles that have files: bolder than the empty ones */
+.tile:enabled .tile__label {
+    font-weight: 700;
+}
+
+.tile:enabled .tile__count {
+    font-weight: 600;
+}
+
+
 
 /* ---------- file list ---------- */
 

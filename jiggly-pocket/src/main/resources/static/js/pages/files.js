@@ -118,7 +118,7 @@ uploadForm.addEventListener("submit", async (event) => {
         await api.uploadFile(file, description.value.trim());
         uploadForm.reset();
         showChosenFile();
-        showMessage(uploadInfo, `"${file.name}" uploaded and encrypted.`, "success");
+        showMessage(uploadInfo, `"${file.name}" uploaded.`, "success");
         await refreshList();
     } catch (error) {
         // the server decides: 400 bad name/description, 413 too large, 415 type not allowed
