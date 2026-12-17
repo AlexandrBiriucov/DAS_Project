@@ -107,8 +107,13 @@ export const api = {
     register: (email, password) =>
         request("POST", "/auth/register", { json: { email, password }, redirectOn401: false }),
 
+    /** {id} when logged in, or {twoFactorRequired: true}: password OK, but NOT logged in until verifyTwoFactor. */
     login: (email, password) =>
         request("POST", "/auth/login", { json: { email, password }, redirectOn401: false }),
+
+    /** Second login step for users with 2FA: the 6-digit code from the authenticator app → {id}. */
+    verifyTwoFactor: (code) =>
+        request("POST", "/auth/2fa/verify", { json: { code }, redirectOn401: false }),
 
     /** The server clears the session and the CSRF token; a fresh token is fetched right after. */
     logout: async () => {
@@ -119,8 +124,18 @@ export const api = {
         }
     },
 
-    /** {id, email} of the logged-in user. */
+    /** {id, email, twoFactorEnabled} of the logged-in user. */
     me: (options = {}) => request("GET", "/auth/me", options),
+
+    /** Starts turning 2FA on → {otpauthUrl, secret}. The secret is shown once and never stored by the page. */
+    setupTwoFactor: () => request("POST", "/auth/2fa/setup"),
+
+    /** Turns 2FA on with a code from the app (204). 400 "Invalid code" / "No 2FA setup in progress". */
+    confirmTwoFactor: (code) => request("POST", "/auth/2fa/confirm", { json: { code } }),
+
+    /** Turns 2FA off (204). 401 "Invalid password or code" is handled by the page, not a redirect. */
+    disableTwoFactor: (password, code) =>
+        request("POST", "/auth/2fa/disable", { json: { password, code }, redirectOn401: false }),
 
     /** [{id, title, description, createdAt}], newest first. */
     listFiles: () => request("GET", "/files"),
