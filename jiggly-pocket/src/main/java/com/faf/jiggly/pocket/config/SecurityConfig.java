@@ -33,9 +33,9 @@ public class SecurityConfig {
      * The pages hold no user data; they get it from the API, which still requires login.
      */
     static final String[] PUBLIC_STATIC_FILES = {
-            "/", "/index.html", "/register.html", "/files.html",
+            "/", "/index.html", "/register.html", "/files.html", "/settings.html",
             "/css/*.css",
-            "/js/*.js", "/js/pages/*.js", "/js/components/*.js",
+            "/js/*.js", "/js/pages/*.js", "/js/components/*.js", "/js/lib/*.js",
             "/img/*.svg",
     };
 

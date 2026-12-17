@@ -33,6 +33,8 @@
 
     --on-accent: #111315;                      /* text on an accent-colored button */
     --dots: rgba(255, 255, 255, 0.045);        /* background pattern */
+    --qr-dark: #000000;                        /* QR code: always dark on light, scanners need the contrast */
+    --qr-light: #ffffff;
     --side-bg: #16191c;                        /* the menu has its own colors: dark in both themes */
     --side-text: #f2f4f5;
     --side-muted: #8b949a;
@@ -78,6 +80,8 @@
 
     --on-accent: #ffffff;
     --dots: rgba(20, 40, 43, 0.06);
+    --qr-dark: #000000;
+    --qr-light: #ffffff;
     --side-bg: #0d3b3a;
     --side-text: #ffffff;
     --side-muted: #b5cccb;

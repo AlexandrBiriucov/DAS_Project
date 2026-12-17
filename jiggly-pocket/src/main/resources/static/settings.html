@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Settings — Jiggly</title>
+    <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+    <script src="/js/theme.js"></script>
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/dashboard.css">
+    <script type="module" src="/js/pages/settings.js"></script>
+</head>
+<body class="shell">
+<!-- filled by js/components/sidebar.js, the same on every page -->
+<nav id="sidebar" class="sidebar" aria-label="Main menu"></nav>
+
+<div class="dash dash--single">
+    <main class="dash__main settings">
+        <h1 class="dash__title">Settings</h1>
+
+        <section class="card section">
+            <h2 class="section-title">Account</h2>
+            <ul class="status-list">
+                <li><span class="icon icon--user"></span><span id="account-email"></span></li>
+            </ul>
+        </section>
+
+        <section class="card section">
+            <h2 class="section-title">Appearance</h2>
+            <div id="theme-switch"></div>
+        </section>
+
+        <section class="card section">
+            <h2 class="section-title">Two-factor authentication</h2>
+            <ul class="status-list">
+                <li id="two-factor"><span class="icon icon--phone"></span><span id="two-factor-text">Loading…</span></li>
+            </ul>
+            <p id="two-factor-info" class="alert alert--success" role="status" hidden></p>
+            <p id="two-factor-error" class="alert alert--error" role="alert" hidden></p>
+
+            <!-- 2FA off: start the setup -->
+            <div id="setup-start" hidden>
+                <button id="setup-button" class="btn btn--primary" type="button">Turn on</button>
+            </div>
+
+            <!-- setup started: the secret is shown once, then a code from the app turns 2FA on -->
+            <div id="setup-step" class="section" hidden>
+                <p class="muted">1. Scan this QR code with your authenticator app:</p>
+                <canvas id="setup-qr" class="qr" role="img" aria-label="QR code for your authenticator app"></canvas>
+                <p class="muted">Can't scan? Add an account with this setup key instead (time based):</p>
+                <p id="setup-secret" class="secret" aria-label="Setup key"></p>
+                <p class="muted">2. Type the 6-digit code the app shows now.</p>
+                <form id="confirm-form" class="form" method="post">
+                    <label class="field">
+                        <span class="field__label">Code</span>
+                        <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+                               pattern="[0-9]{6}" minlength="6" maxlength="6" required>
+                    </label>
+                    <div class="actions">
+                        <button class="btn btn--primary" type="submit">Turn on 2FA</button>
+                        <button id="setup-cancel" class="btn" type="button">Cancel</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 2FA on: turning it off needs the password and a new code -->
+            <form id="disable-form" class="form" method="post" hidden>
+                <label class="field">
+                    <span class="field__label">Password</span>
+                    <input type="password" name="password" autocomplete="current-password" required maxlength="128">
+                </label>
+                <label class="field">
+                    <span class="field__label">Code</span>
+                    <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+                           pattern="[0-9]{6}" minlength="6" maxlength="6" required>
+                </label>
+                <div class="actions">
+                    <button class="btn btn--danger" type="submit">Turn off 2FA</button>
+                </div>
+            </form>
+        </section>
+    </main>
+</div>
+</body>
+</html>

@@ -1,11 +1,12 @@
 // The menu on the left, the same on every logged-in page.
 // A new page = one new line in PAGES (and the page in PUBLIC_STATIC_FILES in SecurityConfig).
+// The theme switch is on the settings page.
 import { api } from "../api.js";
 import { clear, el } from "../dom.js";
-import { themeSwitch } from "./theme-switch.js";
 
 const PAGES = [
     { href: "/files.html", label: "My files", icon: "files" },
+    { href: "/settings.html", label: "Settings", icon: "settings" },
 ];
 
 /** Fills <nav id="sidebar"> for the logged-in `user` ({id, email, twoFactorEnabled}). */
@@ -17,7 +18,6 @@ export function renderSidebar(nav, user) {
         ...PAGES.map(pageLink),
         el("div", { class: "sidebar__bottom" },
             el("p", { class: "sidebar__user", text: user.email }),
-            themeSwitch(),   // for now here; moves to the settings page (step 5.11)
             logoutButton()));
 }
 

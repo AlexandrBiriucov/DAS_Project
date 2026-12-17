@@ -141,6 +141,10 @@
     color: var(--accent);
 }
 
+.status-list li a {
+    margin-left: auto;   /* "Change" link on the right */
+}
+
 .status-list .is-off .icon {
     color: var(--muted);
 }
@@ -206,4 +210,46 @@
         overflow: hidden;
         clip-path: inset(50%);
     }
+}
+
+/* ---------- settings page: one column of cards ---------- */
+
+.dash--single {
+    grid-template-columns: minmax(0, 40rem);
+    justify-content: start;
+}
+
+.settings p {
+    margin: 0;
+}
+
+/* the 2FA QR code: the canvas has 6 pixels per square, shown smaller and without blur */
+.qr {
+    display: block;
+    width: 13rem;
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--radius);
+    image-rendering: pixelated;
+}
+
+/* the 2FA setup key: big, monospace, easy to read and type (set with textContent) */
+.secret {
+    padding: 0.8rem 1rem;
+    border: 1px dashed var(--dim);
+    border-radius: var(--radius);
+    background: var(--bg-soft);
+    color: var(--text);
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 1.1rem;
+    letter-spacing: 0.08em;
+    word-spacing: 0.3em;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
 }

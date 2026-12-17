@@ -216,6 +216,8 @@
 
 .icon--files { --icon: url("/img/icon-files.svg"); }
 .icon--logout { --icon: url("/img/icon-logout.svg"); }
+.icon--settings { --icon: url("/img/icon-settings.svg"); }
+.icon--user { --icon: url("/img/icon-user.svg"); }
 .icon--sun { --icon: url("/img/icon-sun.svg"); }
 .icon--moon { --icon: url("/img/icon-moon.svg"); }
 .icon--search { --icon: url("/img/icon-search.svg"); }

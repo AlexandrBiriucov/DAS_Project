@@ -67,20 +67,22 @@ class StaticPagesTests {
 
     @Test
     void pagesAndAssetsAreReachableWithoutLoginAndCarrySecurityHeaders() throws Exception {
-        for (var path : List.of("/", "/index.html", "/register.html", "/files.html",
+        for (var path : List.of("/", "/index.html", "/register.html", "/files.html", "/settings.html",
                 "/css/base.css", "/css/components.css", "/css/dashboard.css",
-                "/js/api.js", "/js/dom.js", "/js/pages/login.js", "/js/pages/register.js", "/js/pages/files.js",
+                "/js/api.js", "/js/dom.js", "/js/pages/login.js", "/js/pages/register.js", "/js/pages/files.js", "/js/pages/settings.js",
                 "/js/theme.js", "/js/file-types.js", "/js/components/sidebar.js", "/js/components/theme-switch.js", "/js/components/type-tiles.js",
-                "/js/components/file-list.js", "/img/logo.svg", "/img/icon-files.svg")) {
+                "/js/components/file-list.js", "/js/components/qr-code.js", "/js/lib/qrcodegen.js", "/img/logo.svg", "/img/icon-files.svg", "/img/icon-settings.svg")) {
             var response = get(path);
             assertThat(response.statusCode()).as("GET " + path).isEqualTo(200);
             assertSecurityHeaders(response);
         }
         assertContentType("/", "text/html");
         assertContentType("/files.html", "text/html");
+        assertContentType("/settings.html", "text/html");
         assertContentType("/css/base.css", "text/css");
         // with nosniff the browser runs a module script only if it is served as JavaScript
         assertContentType("/js/api.js", "javascript");
+        assertContentType("/js/lib/qrcodegen.js", "javascript");
         assertContentType("/img/logo.svg", "image/svg+xml");
     }
 
@@ -92,7 +94,7 @@ class StaticPagesTests {
     @Test
     void listedButMissingFileGives404NotLoginError() throws Exception {
         // permitted by the list, but the file does not exist: a plain 404, never a 500
-        for (var path : List.of("/js/pages/missing.js", "/js/components/missing.js", "/img/missing.svg")) {
+        for (var path : List.of("/js/pages/missing.js", "/js/components/missing.js", "/js/lib/missing.js", "/img/missing.svg")) {
             assertThat(get(path).statusCode()).as("GET " + path).isEqualTo(404);
         }
     }
@@ -109,7 +111,7 @@ class StaticPagesTests {
     @Test
     void pathsOutsideTheListStillRequireLogin() throws Exception {
         // other file types, deeper folders and server files are not opened by the static list
-        for (var path : List.of("/css/base.txt", "/js/deep/er/x.js", "/img/logo.png",
+        for (var path : List.of("/css/base.txt", "/js/deep/er/x.js", "/js/lib/deeper/x.js", "/img/logo.png",
                 "/application.yaml", "/db/migration/V1__init.sql", "/static/index.html", "/whatever")) {
             assertThat(get(path).statusCode()).as("GET " + path).isEqualTo(401);
         }

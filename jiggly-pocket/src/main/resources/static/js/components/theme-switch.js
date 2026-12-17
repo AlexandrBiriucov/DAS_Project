@@ -1,12 +1,13 @@
 // Button that switches between the dark and the light theme and remembers the choice in this browser.
 // It stands alone, so it can be put on any page: container.append(themeSwitch()).
+// `className` picks the look: "btn" (a normal button, settings page) or "nav-item" (a menu entry).
 import { clear, el } from "../dom.js";
 
 const ONE_YEAR = 60 * 60 * 24 * 365;   // seconds
 
-export function themeSwitch() {
+export function themeSwitch(className = "btn") {
     const root = document.documentElement;   // <html data-theme="...">, the colors are in css/base.css
-    const button = el("button", { class: "nav-item", attrs: { type: "button" } });
+    const button = el("button", { class: className, attrs: { type: "button" } });
 
     const draw = () => {
         const light = root.dataset.theme === "light";
