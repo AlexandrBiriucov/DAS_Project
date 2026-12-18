@@ -1,4 +1,4 @@
-# How to run and test Jiggly (current state: Phase 2FA done in the API; Phase 5 frontend: login, register, my files — new dashboard look; 2FA not in the web UI yet)
+# How to run and test Jiggly (current state: Phase 2FA done in the API; Phase 5 frontend: login (incl. the 2FA code step), register, my files, settings (theme, 2FA on/off with QR code))
 
 All commands are for **Windows PowerShell**, run from `C:\DAS_Project` unless noted.
 Use `curl.exe` (with `.exe`): plain `curl` in PowerShell is a different command.
@@ -322,6 +322,17 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | Upload that is not multipart (ZAP T14) | `curl.exe -i -b alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: application/json" --data-binary "{}" http://localhost:8080/files/upload` | 400 `{"error":"Bad request"}` |
 | File encrypted on disk (mode A) | Open the newest file in `C:\DAS_Project\uploads\` in Notepad | Gibberish, no "hello" |
 | File encrypted on disk (mode B) | `docker compose exec jiggly-pocket sh -c "ls /data/uploads; grep -l hello /data/uploads/* || echo no-plaintext"` | UUID names, then `no-plaintext` |
+| 2FA: password only | user with 2FA: log in with the right password, then open `/files.html` in a new tab | sent back to the login page: the password alone is not a login |
+| 2FA: wrong code | on **Enter code** type `000000` | red box "Invalid code. Wait for the next code in the app and try again.", the code form stays |
+| 2FA: code with letters | type `12ab56` | the browser refuses it (pattern); the server would answer 400 anyway |
+| 2FA: same code twice | log in with a code, log out, log in again with the same code (within 30 s) | "Invalid code" (replay protection) |
+| 2FA: too many wrong codes | 5 wrong codes, then a 6th (even the right one) | 5× "Invalid code", then back to the password form with "Log in first. Enter your password again." |
+| 2FA: wait too long | password step, wait more than 5 minutes, then a right code | back to the password form with "Log in first. ..." |
+| Settings: turn on with a wrong code | **Turn on**, then `000000` | "Invalid code", the key stays shown, 2FA stays off |
+| Settings: turn off with a wrong password | password `wrongpass1` + a right code | "Invalid password or code" (the same message for a wrong code), 2FA stays on |
+| Settings: secret not kept | after **Turn on 2FA** or **Cancel**: F12 → Elements, search for the key | not in the page, the QR canvas is empty (0×0); Application → Storage empty; not in the URL |
+| Settings: QR code made locally | F12 → Network, click **Turn on** | only `POST /auth/2fa/setup` to this app; no request to any other site (the QR code is drawn by `js/lib/qrcodegen.js`) |
+| Settings without login | log out, open `/settings.html` | sent to the login page |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
 | Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
@@ -335,13 +346,22 @@ From another computer in the same network: `http://<this PC's IP>:8081/` (`ipcon
 #### Using the web UI
 1. `http://localhost:8081/` → **Create one** → email + password (8–128 characters, twice) → **Create account**.
    You land on the login page with "Account created".
-2. Log in → **My files** page: menu on the left with your email at the bottom (from `GET /auth/me`), upload and security cards on the right.
+2. Log in → **My files** page. A user with 2FA on (turned on in **Settings**, see step 5)
+   gets a second form after the password, **Enter code**: type the 6 digits from the authenticator app → **Verify**.
+   **Back to password** returns to the first form.
+   Then: **My files** page: menu on the left with your email at the bottom (from `GET /auth/me`), upload and security cards on the right.
 3. **Add a file**: choose or drop a PNG/JPG/GIF/PDF/TXT (max 10 MB), optional description (max 500, one line) → **Upload**.
    The list refreshes, newest first, with an icon per file type, title, description and date.
    **Search** filters by name and description; a click on a **file type** tile shows only that type, a second click shows all.
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
    The **trash** icon asks for confirmation, then removes the row and the encrypted file.
-5. **Light theme / Dark theme** (menu, bottom) switches the colors; the choice is kept in this browser (cookie `theme`).
+5. **Settings** (menu): your email; **Light theme / Dark theme** switches the colors (kept in this browser, cookie `theme`);
+   **Two-factor authentication**:
+   - off → **Turn on** → the page shows a **QR code**: scan it with the authenticator app (or, if you can't scan,
+     choose "Enter a setup key" in the app and type the key shown below it, 32 characters in blocks of 4, "Time based")
+     → type the app's current code → **Turn on 2FA**. The QR code and the key disappear from the page. **Cancel** hides the key; 2FA stays off (the next **Turn on** makes a new key).
+   - on → password + a **new** code (not one already used) → **Turn off 2FA**.
+   The **Change** link in the Security card of My files opens this page.
 6. **Log out** ends the session; opening `/files.html` afterwards sends you back to the login page.
 
 #### Security checks in the UI
@@ -356,14 +376,19 @@ From another computer in the same network: `http://<this PC's IP>:8081/` (`ipcon
 | No CSP errors | F12 → Console on every page | no "Content Security Policy" messages |
 | Pages without login | log out, open `/files.html` | redirected to the login page; `/files` and `/auth/me` answer 401 |
 | Nothing stored in the browser | F12 → Application → Local/Session Storage | empty; the session cookie is HttpOnly (JS can't read it) |
+| Session cookie hidden from JS | F12 → Console: `document.cookie` | only `theme` and `XSRF-TOKEN`, never `JSESSIONID` |
+| HTML in the email (5.8) | register `"<img src=x onerror=alert(1)>"@x58.com` with curl or Postman (the server accepts quoted emails, see Known limitations), log in with F12 → Console: `(await import('/js/api.js')).api.login('"<img src=x onerror=alert(1)>"@x58.com','password123')` (the login form's email field refuses quotes), open `/files.html` | the email in the menu is shown as text |
+| CSP as second layer (5.8) | F12 → Console on `/files.html`: `const d=document.createElement('div');d.innerHTML='<img src=/x onerror=alert(1)>';document.body.append(d)` (the unsafe way, on purpose) | **no alert**; the Console shows a CSP error "Refused to execute inline event handler": even if HTML slipped in, its code would not run |
+| Back after logout (5.8) | log in, open My files, **Log out**, press the browser's **Back** button | the login page again, never the old file list (pages are `no-store`, so the browser reloads them, gets 401, goes to login) |
+| Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |
 
 #### Frontend code layout (see CLAUDE.md, Phase 5)
-`index.html` (login), `register.html`, `files.html`; `css/base.css` (theme variables), `css/components.css`,
+`index.html` (login), `register.html`, `files.html`, `settings.html`; `css/base.css` (theme variables), `css/components.css`,
 `css/dashboard.css` (frame of the logged-in pages); `js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
-`js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list), `js/file-types.js`; icons in `img/*.svg`.
+`js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list, QR code), `js/file-types.js`, `js/lib/qrcodegen.js` (QR Code generator, Project Nayuki, MIT, see its header); icons in `img/*.svg`.
 
 Only GET on an explicit list is public (`SecurityConfig.PUBLIC_STATIC_FILES`): `/`, `/index.html`,
-`/register.html`, `/files.html`, `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/img/*.svg`.
+`/register.html`, `/files.html`, `/settings.html`, `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/js/lib/*.js`, `/img/*.svg`.
 
 | Test | Command | Expected |
 |---|---|---|
@@ -482,6 +507,28 @@ code the app shows into `totpCode` (Current value), **Save**, then Send.
 Then the folder can run again. If a run stopped half-way and "Login Carol" answers `{"twoFactorRequired":true}`,
 do step 5 first (or reset Carol with the SQL command in "2FA: turn it on", with `carol@test.com`).
 
+## 12. OWASP ZAP scan through the browser (step 5.8)
+
+ZAP listens as a proxy between the browser and the app. ZAP's own default port is 8080 like the app, so ZAP
+uses **8090**: ZAP → Tools → Options → Network → Local Servers/Proxies → Port `8090`.
+
+1. Start the app (mode A, `http://localhost:8080`). Use **test accounts only** (the active scan registers odd
+   accounts and uploads files, see Known limitations).
+2. ZAP → **Manual Explore** → URL `http://localhost:8080/` → browser Chrome or Firefox → **Launch Browser**.
+   This browser already goes through ZAP.
+3. In that browser, use every page once: register → log in → upload a file (with a description) → search, click a
+   file type tile → download → delete → **Settings**: switch the theme, **Turn on** 2FA (scan, confirm), log out,
+   log in with a code, **Turn off** 2FA → log out. ZAP now knows all pages and API calls (Sites tree on the left).
+4. Passive results: the **Alerts** tab (filled while browsing, nothing is attacked yet).
+5. Active scan: right-click `http://localhost:8080` in the Sites tree → **Attack → Active Scan** → Start.
+   It sends attack requests (SQL injection, XSS, path traversal, ...) to every request it saw.
+6. Save the report: **Report → Generate Report** (HTML). For every alert: is it real? Write real ones into
+   "Threat model notes" in CLAUDE.md (found / fixed / proof), like T14.
+
+Expected: no High or Medium alerts about XSS or injection. Low/informational alerts that are known and accepted:
+plain HTTP (until Phase 6); `XSRF-TOKEN` cookie without `HttpOnly` (on purpose: JS must read it, it's the CSRF
+design); cookies without `Secure` (HTTP until Phase 6).
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -511,6 +558,11 @@ do step 5 first (or reset Carol with the SQL command in "2FA: turn it on", with 
 - The app connects as the database owner (`POSTGRES_USER`); a separate low-privilege role would be extra hardening.
 - The database volume is not encrypted (emails, hashes, file names readable on the Docker host; file contents are encrypted).
 - Plain HTTP, and port 8081 is published on all network interfaces, until Phase 6 (nginx + HTTPS).
+- The email check is loose: quoted emails like `"<img src=x onerror=alert(1)>"@x58.com` are accepted (shown as plain
+  text, harmless). Such users can't log in through the web form (the browser's email field refuses quotes), only
+  through the API. Stricter email rule: Phase 7.
+- `js/lib/qrcodegen.js` is a copied third-party file: nothing warns automatically about new versions or security
+  problems; check the author's page now and then (it only computes squares: no network, no DOM).
 
 
 

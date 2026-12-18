@@ -369,6 +369,55 @@ class ApiFlowTests {
     // ---------- delete my file (DELETE /files/{id}) ----------
 
     /** csrfToken == null sends no X-XSRF-TOKEN header at all. */
+    // ---------- stored XSS (step 5.8): HTML in user data is only ever data ----------
+    // The server stores and returns such values unchanged, as JSON (never as an HTML page); the frontend
+    // puts them in with textContent, and the CSP blocks inline code as a second layer. Downloads are
+    // always attachments, so a stored file is never opened as a page.
+
+    private static final String XSS_NAME = "<img src=x onerror=alert(1)>.txt";
+    private static final String XSS_DESCRIPTION = "<script>alert(1)</script><b>bold</b><a href=javascript:alert(1)>x</a>";
+
+    @Test
+    void htmlInFileNameAndDescriptionIsReturnedAsPlainJsonData() throws Exception {
+        var client = loggedInClient();
+        var content = "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8);
+        var uploaded = upload(client, XSS_NAME, content, XSS_DESCRIPTION, csrfToken(client));
+        assertThat(uploaded.statusCode()).isEqualTo(201);
+        var id = extractId(uploaded);
+
+        var list = get(client, "/files");
+        assertThat(list.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("application/json"));
+        assertThat(list.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        var entry = json(list).get(0);
+        assertThat(entry.get("title").asString()).isEqualTo(XSS_NAME);
+        assertThat(entry.get("description").asString()).isEqualTo(XSS_DESCRIPTION);
+
+        var download = get(client, "/files/" + id);
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.headers().firstValue("Content-Type")).hasValue("application/octet-stream");
+        assertThat(download.headers().firstValue("Content-Disposition")).hasValueSatisfying(
+                disposition -> assertThat(disposition).startsWith("attachment;"));
+        assertThat(download.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        assertThat(download.body()).isEqualTo(content);
+    }
+
+    @Test
+    void htmlInEmailIsReturnedAsPlainJsonData() throws Exception {
+        // a quoted local part may hold almost anything; @Email accepts it (see "Known limitations")
+        // (the part before @ may have at most 64 characters, so only 8 random characters)
+        var email = "\"<img src=x onerror=alert(1)>" + UUID.randomUUID().toString().substring(0, 8) + "\"@test.com";
+        var credentials = JSON.writeValueAsString(java.util.Map.of("email", email, "password", PASSWORD));
+        var client = newClient();
+        assertThat(postJson(client, "/auth/register", credentials).statusCode()).isEqualTo(201);
+        assertThat(postJson(client, "/auth/login", credentials).statusCode()).isEqualTo(200);
+
+        var me = get(client, "/auth/me");
+        assertThat(me.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("application/json"));
+        assertThat(json(me).get("email").asString()).isEqualTo(email);
+    }
+
     private HttpResponse<byte[]> delete(HttpClient client, String path, String csrfToken) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create(url(path))).DELETE();
         if (csrfToken != null) {
