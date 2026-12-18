@@ -125,10 +125,6 @@ public class TwoFactorService {
         return load(userId).twoFactor().lastAcceptedStep();
     }
 
-    public boolean isEnabled(UserId userId) {
-        return load(userId).twoFactor().enabled();
-    }
-
     private User load(UserId userId) {
         return userRepository.findById(userId).orElseThrow(() -> new IllegalStateException("User not found"));
     }

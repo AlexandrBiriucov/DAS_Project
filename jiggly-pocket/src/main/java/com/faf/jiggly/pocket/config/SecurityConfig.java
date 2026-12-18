@@ -27,6 +27,18 @@ import java.io.IOException;
 @EnableWebSecurity
 public class SecurityConfig {
 
+    /**
+     * The frontend files anyone may GET without login (served from src/main/resources/static).
+     * An explicit list, never "/**": a new page or asset folder must be added here on purpose.
+     * The pages hold no user data; they get it from the API, which still requires login.
+     */
+    static final String[] PUBLIC_STATIC_FILES = {
+            "/", "/index.html", "/register.html", "/files.html", "/settings.html",
+            "/css/*.css",
+            "/js/*.js", "/js/pages/*.js", "/js/components/*.js", "/js/lib/*.js",
+            "/img/*.svg",
+    };
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    SecurityContextRepository securityContextRepository,
@@ -37,11 +49,8 @@ public class SecurityConfig {
                         // second login step: not logged in yet, needs the pending-2FA marker from /auth/login
                         .requestMatchers(HttpMethod.POST, "/auth/2fa/verify").permitAll()
                         .requestMatchers(HttpMethod.GET, "/auth/csrf").permitAll()
-                        // frontend files (resources/static): the login page must open before anyone can log in.
-                        // They contain no user data; the data comes from the API, which stays protected below.
-                        .requestMatchers(HttpMethod.GET, "/", "/*.html", "/js/**", "/css/**", "/img/**",
-                                "/favicon.ico").permitAll()
-                      
+                        // frontend files: GET only; POST/PUT/DELETE on these paths still need login + CSRF
+                        .requestMatchers(HttpMethod.GET, PUBLIC_STATIC_FILES).permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())   // deny by default
 

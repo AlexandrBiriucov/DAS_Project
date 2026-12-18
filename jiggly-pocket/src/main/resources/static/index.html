@@ -1,15 +1,47 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Jiggly</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Log in — Jiggly</title>
+    <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+    <script src="/js/theme.js"></script>
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <script type="module" src="/js/pages/login.js"></script>
 </head>
 <body>
-  <!-- Placeholder until the real frontend is built (Phase 5). Public page: no secrets, no user data. -->
-  <main>
-    <h1>Jiggly</h1>
-    <p>The backend is running. The pages are coming soon.</p>
-  </main>
+<main class="auth">
+    <section class="auth__panel">
+        <div class="card">
+            <p class="kicker">Welcome back</p>
+            <h2 id="login-title">Log in</h2>
+            <p id="form-info" class="alert alert--success" role="status" hidden></p>
+            <p id="form-error" class="alert alert--error" role="alert" hidden></p>
+            <form id="login-form" class="form" method="post">
+                <label class="field">
+                    <span class="field__label">Email</span>
+                    <input type="email" name="email" autocomplete="username" required maxlength="254">
+                </label>
+                <label class="field">
+                    <span class="field__label">Password</span>
+                    <input type="password" name="password" autocomplete="current-password" required maxlength="128">
+                </label>
+                <button class="btn btn--primary btn--block" type="submit">Log in</button>
+            </form>
+            <!-- second step, only for users with 2FA: shown by login.js after the password was accepted -->
+            <form id="code-form" class="form" method="post" hidden>
+                <label class="field">
+                    <span class="field__label">Code from your authenticator app</span>
+                    <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+                           pattern="[0-9]{6}" minlength="6" maxlength="6" required>
+                </label>
+                <button class="btn btn--primary btn--block" type="submit">Verify</button>
+            </form>
+            <p id="login-switch" class="switch muted">No account yet? <a href="/register.html">Create one</a></p>
+            <p id="code-switch" class="switch muted" hidden><a href="/" id="code-back">Back to password</a></p>
+        </div>
+    </section>
+</main>
 </body>
 </html>

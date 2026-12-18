@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Create account — Jiggly</title>
+    <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+    <script src="/js/theme.js"></script>
+    <link rel="stylesheet" href="/css/base.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <script type="module" src="/js/pages/register.js"></script>
+</head>
+<body>
+<main class="auth">
+    <section class="auth__panel">
+        <div class="card">
+            <p class="kicker">Sign up</p>
+            <h2>Create account</h2>
+            <p id="form-error" class="alert alert--error" role="alert" hidden></p>
+            <form id="register-form" class="form" method="post">
+                <label class="field">
+                    <span class="field__label">Email</span>
+                    <input type="email" name="email" autocomplete="username" required maxlength="254">
+                </label>
+                <label class="field">
+                    <span class="field__label">Password <span class="muted">8–128 characters</span></span>
+                    <input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="128">
+                </label>
+                <label class="field">
+                    <span class="field__label">Repeat password</span>
+                    <input type="password" name="confirm" autocomplete="new-password" required minlength="8" maxlength="128">
+                </label>
+                <button class="btn btn--primary btn--block" type="submit">Create account</button>
+            </form>
+            <p class="switch muted">Already registered? <a href="/">Log in</a></p>
+        </div>
+    </section>
+</main>
+</body>
+</html>

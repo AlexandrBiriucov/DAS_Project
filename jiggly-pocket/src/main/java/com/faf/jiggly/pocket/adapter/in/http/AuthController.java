@@ -1,6 +1,5 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
-import com.faf.jiggly.pocket.domain.usecase.TwoFactorService;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -29,16 +28,13 @@ import java.util.Map;
 @RequestMapping("/auth")
 public class AuthController {
     private final UserService userService;
-    private final TwoFactorService twoFactorService;
     private final SessionLogin sessionLogin;
     private final CsrfTokenRepository csrfTokenRepository;
 
     public AuthController(UserService userService,
-                          TwoFactorService twoFactorService,
                           SessionLogin sessionLogin,
                           CsrfTokenRepository csrfTokenRepository) {
         this.userService = userService;
-        this.twoFactorService = twoFactorService;
         this.sessionLogin = sessionLogin;
         this.csrfTokenRepository = csrfTokenRepository;
     }
@@ -124,9 +120,15 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
-    /** {"id": ..., "twoFactorEnabled": true|false}. Never the secret. */
+    /**
+     * The logged-in user's own {"id", "email", "twoFactorEnabled"}, so the frontend can show "Logged in as ...".
+     * Read from the database by the session's user id. Never the password hash or the 2FA secret.
+     */
     @GetMapping("/me")
-    public Map<String, Object> me(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Map.of("id", user.id(), "twoFactorEnabled", twoFactorService.isEnabled(user.userId()));
+    public Map<String, Object> me(@AuthenticationPrincipal AuthenticatedUser principal) {
+        var user = userService.findById(principal.userId())
+                .orElseThrow(() -> new IllegalStateException("User not found"));
+        return Map.of("id", user.id().asString(), "email", user.email(),
+                "twoFactorEnabled", user.twoFactor().enabled());
     }
 }

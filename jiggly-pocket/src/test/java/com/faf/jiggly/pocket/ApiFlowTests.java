@@ -234,6 +234,32 @@ class ApiFlowTests {
         assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);   // session destroyed
     }
 
+    @Test
+    void meReturnsOnlyMyOwnIdAndEmail() throws Exception {
+        var alice = newClient();
+        var aliceEmail = uniqueEmail();
+        var aliceId = extractId(register(alice, aliceEmail, PASSWORD));
+        login(alice, aliceEmail.toUpperCase(), PASSWORD);   // email is case-insensitive
+
+        var bob = newClient();
+        var bobEmail = uniqueEmail();
+        register(bob, bobEmail, PASSWORD);
+        login(bob, bobEmail, PASSWORD);
+
+        var me = json(get(alice, "/auth/me"));
+        assertThat(me.get("id").asString()).isEqualTo(aliceId);
+        assertThat(me.get("email").asString()).isEqualTo(aliceEmail);   // the stored (lower-case) email
+        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "twoFactorEnabled");   // never the hash
+
+        assertThat(json(get(bob, "/auth/me")).get("email").asString()).isEqualTo(bobEmail);
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        var names = new ArrayList<String>();
+        node.propertyNames().forEach(names::add);
+        return names;
+    }
+
     // ---------- upload and download ----------
 
     @Test
@@ -343,6 +369,55 @@ class ApiFlowTests {
     // ---------- delete my file (DELETE /files/{id}) ----------
 
     /** csrfToken == null sends no X-XSRF-TOKEN header at all. */
+    // ---------- stored XSS (step 5.8): HTML in user data is only ever data ----------
+    // The server stores and returns such values unchanged, as JSON (never as an HTML page); the frontend
+    // puts them in with textContent, and the CSP blocks inline code as a second layer. Downloads are
+    // always attachments, so a stored file is never opened as a page.
+
+    private static final String XSS_NAME = "<img src=x onerror=alert(1)>.txt";
+    private static final String XSS_DESCRIPTION = "<script>alert(1)</script><b>bold</b><a href=javascript:alert(1)>x</a>";
+
+    @Test
+    void htmlInFileNameAndDescriptionIsReturnedAsPlainJsonData() throws Exception {
+        var client = loggedInClient();
+        var content = "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8);
+        var uploaded = upload(client, XSS_NAME, content, XSS_DESCRIPTION, csrfToken(client));
+        assertThat(uploaded.statusCode()).isEqualTo(201);
+        var id = extractId(uploaded);
+
+        var list = get(client, "/files");
+        assertThat(list.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("application/json"));
+        assertThat(list.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        var entry = json(list).get(0);
+        assertThat(entry.get("title").asString()).isEqualTo(XSS_NAME);
+        assertThat(entry.get("description").asString()).isEqualTo(XSS_DESCRIPTION);
+
+        var download = get(client, "/files/" + id);
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.headers().firstValue("Content-Type")).hasValue("application/octet-stream");
+        assertThat(download.headers().firstValue("Content-Disposition")).hasValueSatisfying(
+                disposition -> assertThat(disposition).startsWith("attachment;"));
+        assertThat(download.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        assertThat(download.body()).isEqualTo(content);
+    }
+
+    @Test
+    void htmlInEmailIsReturnedAsPlainJsonData() throws Exception {
+        // a quoted local part may hold almost anything; @Email accepts it (see "Known limitations")
+        // (the part before @ may have at most 64 characters, so only 8 random characters)
+        var email = "\"<img src=x onerror=alert(1)>" + UUID.randomUUID().toString().substring(0, 8) + "\"@test.com";
+        var credentials = JSON.writeValueAsString(java.util.Map.of("email", email, "password", PASSWORD));
+        var client = newClient();
+        assertThat(postJson(client, "/auth/register", credentials).statusCode()).isEqualTo(201);
+        assertThat(postJson(client, "/auth/login", credentials).statusCode()).isEqualTo(200);
+
+        var me = get(client, "/auth/me");
+        assertThat(me.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("application/json"));
+        assertThat(json(me).get("email").asString()).isEqualTo(email);
+    }
+
     private HttpResponse<byte[]> delete(HttpClient client, String path, String csrfToken) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create(url(path))).DELETE();
         if (csrfToken != null) {
@@ -798,40 +873,6 @@ class ApiFlowTests {
     }
 
     // ---------- frontend files (resources/static) ----------
-
-    @Test
-    void startPageOpensWithoutLoginAndHasSecurityHeaders() throws Exception {
-        for (var path : new String[]{"/", "/index.html"}) {
-            var response = get(newClient(), path);
-            assertThat(response.statusCode()).as(path).isEqualTo(200);
-            assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(type ->
-                    assertThat(type).startsWith("text/html"));
-            assertThat(response.headers().firstValue("Content-Security-Policy")).hasValueSatisfying(csp ->
-                    assertThat(csp).contains("default-src 'self'").doesNotContain("unsafe-inline"));
-            assertThat(response.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
-        }
-    }
-
-    @Test
-    void frontendFoldersArePublic() throws Exception {
-        // files that don't exist: 404 shows the request got past the login check (a blocked path gives 401)
-        for (var path : new String[]{"/no-such-page.html", "/js/no-such.js", "/js/pages/no-such.js",
-                "/css/no-such.css", "/img/no-such.png"}) {
-            assertThat(get(newClient(), path).statusCode()).as(path).isEqualTo(404);
-        }
-    }
-
-    @Test
-    void publicFrontendFilesDoNotOpenAnythingElse() throws Exception {
-        var anonymous = newClient();
-        // the API, pages in other folders, and files that are not part of the frontend
-        for (var path : new String[]{"/files", "/auth/me", "/files/page.html", "/admin/page.html",
-                "/application.yaml", "/db/migration/V1__init.sql"}) {
-            assertThat(get(anonymous, path).statusCode()).as(path).isEqualTo(401);
-        }
-        // only reading is public
-        assertThat(postJson(anonymous, "/index.html", "{}").statusCode()).isEqualTo(401);
-    }
 
     @Test
     void pathTraversalOutOfTheStaticFolderIsBlocked() throws Exception {

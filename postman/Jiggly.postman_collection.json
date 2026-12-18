@@ -190,7 +190,7 @@
                 "me"
               ]
             },
-            "description": "Returns the logged-in user's id."
+            "description": "Returns the logged-in user's own id, email and twoFactorEnabled. Never the password hash or the 2FA secret."
           },
           "event": [
             {
@@ -198,7 +198,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Only id, email and twoFactorEnabled', () => pm.expect(Object.keys(pm.response.json()).sort()).to.eql(['email', 'id', 'twoFactorEnabled']));"
                 ]
               }
             }
