@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:                    # every push, on every branch
+  pull_request:            # every pull request (e.g. feature/ci -> main)
+
+permissions:
+  contents: read           # the job may only READ the code, nothing else
+
+concurrency:               # a new push cancels the still-running check of the old one
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest # GitHub's free Linux machine; Docker is already installed
+    timeout-minutes: 20    # stop a stuck run instead of hanging for hours
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false   # don't leave GitHub's access token on the machine
+
+      - name: Install Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin        # same free OpenJDK build as usual
+          java-version: '25'
+          cache: maven                 # keep downloaded libraries between runs (faster)
+
+      - name: Build and run all tests
+        run: ./mvnw -B -pl jiggly-pocket -am verify
+
+      - name: Keep the test reports if something failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: test-reports
+          path: jiggly-pocket/target/surefire-reports/
+          retention-days: 7

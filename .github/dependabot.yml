@@ -1,0 +1,43 @@
+# Dependabot: checks the code we didn't write (libraries, Docker images, GitHub Actions) for new versions
+# and opens pull requests. CI (workflows/ci.yml) runs all tests on each of them; a person decides and merges.
+# GitHub reads this file only from the default branch (main).
+# Security updates are switched on in the repository settings; they come at once, not only on Mondays.
+version: 2
+
+updates:
+  # Java libraries: pom.xml and jiggly-pocket/pom.xml (most versions come from the Spring Boot parent)
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7       
+    groups:
+      maven-minor-and-patch: 
+        update-types: [minor, patch]
+
+  # The actions in .github/workflows (also updates the pinned commit hash and the version comment)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The images in jiggly-pocket/Dockerfile
+  - package-ecosystem: docker
+    directory: /jiggly-pocket
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    ignore:
+      # a new Java version is our decision: pom.xml, ci.yml and the Dockerfile must change together
+      - dependency-name: eclipse-temurin
+        update-types: ["version-update:semver-major"]
