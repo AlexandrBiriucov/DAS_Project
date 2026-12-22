@@ -3,7 +3,7 @@
 # Build context is the repository root (see compose.yaml), because the module
 # needs the parent pom to build.
 
-FROM maven:3.9-eclipse-temurin-25 AS build
+FROM maven:3.10.0-eclipse-temurin-27 AS build
 WORKDIR /workspace
 
 # Every module listed in the parent's <modules> must exist for the reactor to load,
