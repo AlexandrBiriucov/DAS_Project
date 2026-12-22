@@ -41,3 +41,6 @@ updates:
       # a new Java version is our decision: pom.xml, ci.yml and the Dockerfile must change together
       - dependency-name: eclipse-temurin
         update-types: ["version-update:semver-major"]
+      # the Java version is also part of this image's tag (3.9-eclipse-temurin-25), so a "small" Maven update
+      # can bring a new Java version: update this one by hand
+      - dependency-name: maven

@@ -19,7 +19,7 @@ change should keep (or add) the tests that prove it.
 - Docker Desktop is often off: the tests need it (`docker desktop start`, then check `docker info`).
 
 ## Stack
-- Java 25, Spring Boot 4.1.1, Maven multi-module (parent `pom.xml`, module `jiggly-pocket`); versions come from Spring Boot's BOM
+- Java 25, Spring Boot 4.1.4, Maven multi-module (parent `pom.xml`, module `jiggly-pocket`); versions come from Spring Boot's BOM
 - PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`)
 - Docker (`jiggly-pocket/Dockerfile`, `compose.yaml`): services `postgres` and `jiggly-pocket` (app on `http://localhost:8081`); named volumes `postgres-data` and `uploads`
 - Tests: JUnit 5 + Testcontainers. All `@SpringBootTest` tests import `TestcontainersConfiguration` (Postgres 17, `@ServiceConnection`), so **Docker Desktop must be running to run the tests**.
@@ -108,10 +108,10 @@ Suggested order (each depends on the ones before it):
 
 Open questions for the user (ask when the related feature starts): deadline and next presentation date; hosting/cloud account for deployment; which OAuth providers; whether the frontend teammate takes back any part.
 
-## Phase CI (GitHub Actions) — CI.1 DONE, CI.2 file written, next CI.3
+## Phase CI (GitHub Actions) — CI.1 and CI.2 DONE, next CI.3
 Work on branch `feature/ci`. The repo is public, so CodeQL and the Security tab are free. Proposed steps, the user confirms each one:
 - CI.1 — DONE: `.github/workflows/ci.yml` (must be in `workflows/`, GitHub ignores it elsewhere): on every push and pull request `./mvnw -B -pl jiggly-pocket -am verify` on `ubuntu-latest` with Temurin 25; test reports uploaded only on failure. First green run 2026-12-22. Not done yet: the demo that a weakened security rule turns CI red (steps in TESTING.md section 2).
-- CI.2 — `.github/dependabot.yml` written: Maven, GitHub Actions, Dockerfile; weekly, 7 days cooldown, small Maven updates grouped. Postgres is left out on purpose (a major version needs a volume migration), Java major versions are ignored. Active only after the merge into `main` and after the user turned on the switches in the GitHub settings (TESTING.md section 2). Pull requests are never merged automatically.
+- CI.2 — DONE: `.github/dependabot.yml`: Maven, GitHub Actions, Dockerfile; weekly, 7 days cooldown, small Maven updates grouped. Postgres is left out on purpose (a major version needs a volume migration), Java major versions are ignored. GitHub reads it only from `main`; the switches are in the GitHub settings (TESTING.md section 2). Pull requests are never merged automatically. The `maven` build image is ignored too: its tag contains the Java version, and the first run offered Java 27 through it (CI stayed green because it doesn't build the image yet, see CI.4). Tomcat and Jackson versions come from Spring Boot: fix them by updating Spring Boot, not one by one. First result: T16.
 - CI.3 — CodeQL for Java and JavaScript.
 - CI.4 — Docker image build + Trivy scan (suggested: fail only on HIGH/CRITICAL findings that have a fix; the user decides).
 - CI.5 (later) — ZAP baseline scan against the app started in the pipeline, with a random throwaway key.
@@ -239,6 +239,11 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
   - Proof: `ApiFlowTests.htmlInFileNameAndDescriptionIsReturnedAsPlainJsonData`, `htmlInEmailIsReturnedAsPlainJsonData`, `NoInlineCodeTests`, `StaticPagesTests`; manual browser checks in TESTING.md "Security checks in the UI".
   - Also checked in 5.8: Back after logout shows no old data (`Cache-Control: no-store` on every page and API answer); nothing in localStorage/sessionStorage; the only value read from the URL is the `?registered=1` flag (no open redirect, no reflected input); the 2FA secret is shown only during setup and removed from the page (text and QR canvas) after confirm/cancel; the QR code is drawn locally (no request to another site).
   - Remaining risk: third-party code `js/lib/qrcodegen.js` is a copied file with no automatic update/vulnerability alerts (low: it only computes squares, no network or DOM); forms without JS post to the page itself and get 403 (the password goes only to our own server, still plain HTTP until Phase 6).
+
+- T16 — libraries with known vulnerabilities — FOUND by Dependabot on its first run (CI.2), FIXED.
+  - Found (checked against the OSV database): Tika 3.2.0 (CVE-2025-66516, XXE, critical), Tomcat 11.0.24 (5 critical) and Jackson 3.1.5 (5 high, 2 moderate, mostly denial of service with crafted JSON). Not proven exploitable in Jiggly (several concern Tomcat features we don't use), but the app parses JSON and files from anyone.
+  - Fixed: Tika 3.2.2, Spring Boot 4.1.4 (brings Tomcat 11.0.30 and Jackson 3.1.9). Spring Boot 4.2.0, which Dependabot offered, still had one vulnerable Tomcat version.
+  - Proof: all 95 runtime libraries checked against OSV on 2026-12-22: none with a known vulnerability; all tests pass. New ones will be found later, so Dependabot alerts stay on.
 
 - ZAP false positive — "SQL injection" on `POST /auth/register` — CAUSE FIXED.
   - Cause: with several validation errors, `GlobalExceptionHandler` returned the first one, but Bean Validation reports violations in no fixed order (a HashSet). The identical request `{"email":"short@test.com AND 1=2 --","password":"1234567"}` returned sometimes "Invalid email", sometimes the password message; ZAP saw the response change with its SQL payload and reported injection. There is no SQL injection: Spring Data queries are parameterized and the request never reaches the database.
