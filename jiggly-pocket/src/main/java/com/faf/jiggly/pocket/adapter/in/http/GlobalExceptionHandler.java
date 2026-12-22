@@ -160,16 +160,24 @@ public class GlobalExceptionHandler {
             var reason = HttpStatus.resolve(status.value());
             return clientError(status, reason != null ? reason.getReasonPhrase() : "Request failed", e, request);
         }
-        LOG.error("Unhandled exception on {} {}", request.getMethod(), request.getRequestURI(), e);   // full details only in the server log
+        LOG.error("Unhandled exception on {} {}", oneLine(request.getMethod()), oneLine(request.getRequestURI()), e);   // full details only in the server log
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
     }
 
     /** One WARN line: status, method, path and the exception type. No stack trace, no input, no exception message. */
     private static ResponseEntity<Map<String, String>> clientError(HttpStatusCode status, String message,
                                                                    Exception e, HttpServletRequest request) {
-        LOG.warn("Client error {} on {} {}: {}", status.value(), request.getMethod(), request.getRequestURI(),
-                e.getClass().getSimpleName());
+        LOG.warn("Client error {} on {} {}: {}", status.value(), oneLine(request.getMethod()),
+                oneLine(request.getRequestURI()), e.getClass().getSimpleName());
         return error(status, message);
+    }
+
+    /**
+     * For values from the request that go into the log: no line breaks, so nobody can write a fake log line
+     * (log injection). Tomcat and Spring Security already refuse such requests; this is the second layer.
+     */
+    private static String oneLine(String value) {
+        return value == null ? "" : value.replaceAll("[\\r\\n]", "_");
     }
 
     private static ResponseEntity<Map<String, String>> error(HttpStatusCode status, String message) {
