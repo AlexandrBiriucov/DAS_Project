@@ -95,6 +95,16 @@ One-time switches on GitHub: repository → **Settings** → **Advanced Security
 | **Security** tab → **Dependabot** | known vulnerabilities in our libraries |
 | **Insights** → **Dependency graph** → **Dependabot** | last check, errors in the file, button **Check for updates** |
 
+### Code analysis (CodeQL)
+
+`.github/workflows/codeql.yml`: GitHub reads our Java, JavaScript and workflow files and looks for security mistakes
+(injection, path traversal, XSS, ...). It runs on pull requests into `main`, on `main` itself and every Monday, not on
+pushes to other branches.
+
+- Findings: **Security** tab → **Code scanning**. In a pull request they also show up next to the code.
+- A green run means the analysis finished, not that it found nothing: look at the list.
+- For each finding: real → fix it (and note it in CLAUDE.md, "Threat model notes"); not real → **Dismiss alert** with a reason.
+
 ## 3A. Start the app locally (mode A, port 8080)
 
 The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.
