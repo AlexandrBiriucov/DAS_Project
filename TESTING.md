@@ -117,6 +117,16 @@ a HIGH or CRITICAL vulnerability **that already has a fix**. The tables at the e
 Docker on your PC keeps old build steps. To get the newest updates in your local image:
 `docker compose build --pull --no-cache jiggly-pocket`
 
+### `main` is protected
+
+Nobody can push to `main` directly. Every change: branch → push → pull request → all checks green → merge
+(rules: repository → **Settings** → **Rules** → **Rulesets**). To see it: on a throwaway branch run
+`git commit --allow-empty -m "test"` and `git push origin HEAD:main`. Expected: `push declined due to repository rule
+violations`. Then `git checkout main` and `git branch -D <branch>`.
+
+If a pull request waits forever for a check ("Expected — Waiting for status to be reported"), a job in
+`.github/workflows` was probably renamed: update its name in the ruleset.
+
 ## 3A. Start the app locally (mode A, port 8080)
 
 The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.
