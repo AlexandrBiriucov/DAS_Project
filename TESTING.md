@@ -63,6 +63,23 @@ Expected: `Tests run: 182, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the numb
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
+### The same tests on GitHub (CI)
+
+`.github/workflows/ci.yml` makes GitHub build the project and run all tests on every push and pull request, on a
+fresh Linux machine (Docker is already there for Testcontainers). Nothing changes in your terminal: see the result at
+<https://github.com/AlexandrBiriucov/DAS_Project/actions>, or as a symbol next to the commit.
+
+| Symbol | Meaning | What to do |
+|---|---|---|
+| yellow circle | running (about 1-2 minutes) | wait |
+| green check | build and all tests passed | nothing |
+| red cross | build or a test failed | open the run → `build-and-test` → the red step shows the error; the full reports are at the bottom of the run page under **Artifacts** → `test-reports` (kept 7 days) |
+
+No run at all after a push: the file must be in `.github/workflows/`, GitHub ignores workflow files anywhere else.
+
+To see that CI really catches a weakened security rule: on a throwaway branch, disable one check (e.g. CSRF in
+`SecurityConfig`), push, and the run must turn red and name the failing test. Delete the branch afterwards, never merge it.
+
 ## 3A. Start the app locally (mode A, port 8080)
 
 The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.
