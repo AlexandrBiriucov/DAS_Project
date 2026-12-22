@@ -24,6 +24,14 @@ RUN java -Djarmode=tools -jar jiggly-pocket/target/jiggly-pocket-*.jar \
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 
+# The base image can be weeks old: install the security updates Ubuntu has released since then.
+# "pebble" (a service manager that comes with Ubuntu's base image) is not used here and had known
+# vulnerabilities, so it goes: what isn't in the image can't be attacked. Checked by the Trivy scan in CI.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /usr/bin/pebble
+
 RUN groupadd --system spring && useradd --system --gid spring spring
 
 # Upload folder for the "uploads" named volume. Created here and owned by "spring" (mode 700: only

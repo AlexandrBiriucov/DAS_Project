@@ -105,6 +105,18 @@ pushes to other branches.
 - A green run means the analysis finished, not that it found nothing: look at the list.
 - For each finding: real → fix it (and note it in CLAUDE.md, "Threat model notes"); not real → **Dismiss alert** with a reason.
 
+### Docker image scan (Trivy)
+
+`.github/workflows/dockerimage-scan.yml`: builds our Docker image and looks for known vulnerabilities in it (Ubuntu
+packages, Java libraries, other programs). It runs on pull requests into `main`, on `main` and every Monday. Red means:
+a HIGH or CRITICAL vulnerability **that already has a fix**. The tables at the end of the log show what and where.
+
+- Finding in an Ubuntu package: usually just run the job again (**Re-run all jobs**); the build installs the newest updates.
+- Finding in `app/BOOT-INF/lib/...`: update that library (or Spring Boot) in the `pom.xml`.
+
+Docker on your PC keeps old build steps. To get the newest updates in your local image:
+`docker compose build --pull --no-cache jiggly-pocket`
+
 ## 3A. Start the app locally (mode A, port 8080)
 
 The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.
