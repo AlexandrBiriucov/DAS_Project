@@ -253,7 +253,7 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 - T18 — log injection — FOUND by CodeQL (CI.3, 2 medium alerts, `GlobalExceptionHandler`), not exploitable, HARDENED anyway.
   - Found: request method and path were written to the log unchecked; with a line break in them an attacker could add fake log lines.
   - Checked: seven variants (raw and encoded CR/LF in path and method) against the running app: Tomcat and Spring Security refuse them, no fake line reached the log.
-  - Fixed: `oneLine` replaces CR and LF before logging, so we don't depend on the framework alone.
+  - Fixed: `oneLine` replaces CR and LF before logging, so we don't depend on the framework alone. Written as two plain `replace` calls: the first version (`replaceAll` with a character class) worked too, but CodeQL doesn't recognize it and kept both alerts open.
   - Proof: `GlobalExceptionHandlerLogTests` (fail without the fix); the two alerts must close after the merge.
 
 - ZAP false positive — "SQL injection" on `POST /auth/register` — CAUSE FIXED.
