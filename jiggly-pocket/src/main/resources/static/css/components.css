@@ -130,6 +130,42 @@
     box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
+/* password field with a "Show" button inside it (js/components/password-toggle.js) */
+.password {
+    position: relative;
+}
+
+.password input {
+    padding-right: 4.6rem;   /* room for the button */
+}
+
+.password__toggle {
+    position: absolute;
+    top: 50%;
+    right: 0.45rem;
+    transform: translateY(-50%);
+    padding: 0.35rem 0.65rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-head);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.password__toggle:hover,
+.password__toggle:focus-visible,
+.password__toggle[aria-pressed="true"] {
+    outline: none;
+    background: var(--accent-glow);
+    color: var(--accent);
+}
+
 .switch {
     margin: calc(var(--space) * 1.25) 0 0;
     font-size: 0.9rem;
@@ -371,6 +407,37 @@
     font-size: 0.8rem;
     font-weight: 600;
     text-align: center;
+}
+
+/* "Sort" menu next to the file count (orders in js/file-sort.js) */
+.sort {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.sort__select {
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
+
+.sort__select:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.sort__select option {
+    background: var(--panel);
+    color: var(--text);
 }
 
 .file-list {

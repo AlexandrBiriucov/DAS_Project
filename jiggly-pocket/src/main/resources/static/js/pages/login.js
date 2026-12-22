@@ -2,6 +2,7 @@
 // Two steps for users with 2FA: 1) email + password, 2) the 6-digit code from the authenticator app.
 // Users without 2FA are logged in after step 1, exactly as before.
 import { api } from "../api.js";
+import { setupPasswordToggles } from "../components/password-toggle.js";
 import { $, hideMessage, setBusy, showMessage } from "../dom.js";
 
 const FILES_PAGE = "/files.html";
@@ -19,6 +20,7 @@ const errorBox = $("#form-error");
 const infoBox = $("#form-info");
 const loginSubmit = $("button[type=submit]", loginForm);
 const codeSubmit = $("button[type=submit]", codeForm);
+const hidePassword = setupPasswordToggles(loginForm);
 
 // coming from the register page: a harmless flag in the URL, never the email or password
 if (new URLSearchParams(window.location.search).get("registered") === "1") {
@@ -37,6 +39,7 @@ function clearMessages() {
 
 /** Step 2: the password was right, the server now waits for the code. The password is gone from the page. */
 function showCodeStep() {
+    hidePassword();
     loginForm.elements.password.value = "";
     loginForm.hidden = true;
     loginSwitch.hidden = true;

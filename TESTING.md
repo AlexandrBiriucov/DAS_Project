@@ -388,6 +388,8 @@ From another computer in the same network: `http://<this PC's IP>:8081/` (`ipcon
 #### Using the web UI
 1. `http://localhost:8081/` → **Create one** → email + password (8–128 characters, twice) → **Create account**.
    You land on the login page with "Account created".
+   Every password field (login, register, turning 2FA off) has a **Show** button: it shows the typed password as text,
+   **Hide** turns it back into dots. Sending the form always turns it back into dots first.
 2. Log in → **My files** page. A user with 2FA on (turned on in **Settings**, see step 5)
    gets a second form after the password, **Enter code**: type the 6 digits from the authenticator app → **Verify**.
    **Back to password** returns to the first form.
@@ -395,6 +397,9 @@ From another computer in the same network: `http://<this PC's IP>:8081/` (`ipcon
 3. **Add a file**: choose or drop a PNG/JPG/GIF/PDF/TXT (max 10 MB), optional description (max 500, one line) → **Upload**.
    The list refreshes, newest first, with an icon per file type, title, description and date.
    **Search** filters by name and description; a click on a **file type** tile shows only that type, a second click shows all.
+   **Sort** (above the list, right): Newest first (default), Oldest first, Name A–Z, Name Z–A. Sorting happens in the
+   browser on the list that is already loaded (no request to the server); names compare like people expect
+   (`a2.txt` before `a10.txt`, upper and lower case the same). After a page reload it is "Newest first" again.
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
    The **trash** icon asks for confirmation, then removes the row and the encrypted file.
 5. **Settings** (menu): your email; **Light theme / Dark theme** switches the colors (kept in this browser, cookie `theme`);
@@ -422,12 +427,14 @@ From another computer in the same network: `http://<this PC's IP>:8081/` (`ipcon
 | HTML in the email (5.8) | register `"<img src=x onerror=alert(1)>"@x58.com` with curl or Postman (the server accepts quoted emails, see Known limitations), log in with F12 → Console: `(await import('/js/api.js')).api.login('"<img src=x onerror=alert(1)>"@x58.com','password123')` (the login form's email field refuses quotes), open `/files.html` | the email in the menu is shown as text |
 | CSP as second layer (5.8) | F12 → Console on `/files.html`: `const d=document.createElement('div');d.innerHTML='<img src=/x onerror=alert(1)>';document.body.append(d)` (the unsafe way, on purpose) | **no alert**; the Console shows a CSP error "Refused to execute inline event handler": even if HTML slipped in, its code would not run |
 | Back after logout (5.8) | log in, open My files, **Log out**, press the browser's **Back** button | the login page again, never the old file list (pages are `no-store`, so the browser reloads them, gets 401, goes to login) |
+| Shown password goes back to dots (UX.1) | type a password, click **Show**, then submit (a wrong password is fine) | the field is a password field again (dots, button says **Show**) before anything is sent; on login the field is also emptied |
+| Sort does not ask the server (UX.1) | F12 → Network on `/files.html`, change **Sort** | no new request; the list is reordered |
 | Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |
 
 #### Frontend code layout (see CLAUDE.md, Phase 5)
 `index.html` (login), `register.html`, `files.html`, `settings.html`; `css/base.css` (theme variables), `css/components.css`,
 `css/dashboard.css` (frame of the logged-in pages); `js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
-`js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list, QR code), `js/file-types.js`, `js/lib/qrcodegen.js` (QR Code generator, Project Nayuki, MIT, see its header); icons in `img/*.svg`.
+`js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list, QR code, password "Show" button), `js/file-types.js`, `js/file-sort.js` (sort orders), `js/lib/qrcodegen.js` (QR Code generator, Project Nayuki, MIT, see its header); icons in `img/*.svg`.
 
 Only GET on an explicit list is public (`SecurityConfig.PUBLIC_STATIC_FILES`): `/`, `/index.html`,
 `/register.html`, `/files.html`, `/settings.html`, `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/js/lib/*.js`, `/img/*.svg`.

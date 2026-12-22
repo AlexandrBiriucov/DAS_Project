@@ -23,10 +23,13 @@
                     <span class="field__label">Email</span>
                     <input type="email" name="email" autocomplete="username" required maxlength="254">
                 </label>
-                <label class="field">
-                    <span class="field__label">Password</span>
-                    <input type="password" name="password" autocomplete="current-password" required maxlength="128">
-                </label>
+                <div class="field">
+                    <label class="field__label" for="login-password">Password</label>
+                    <div class="password">
+                        <input id="login-password" type="password" name="password" autocomplete="current-password" required maxlength="128">
+                        <button class="password__toggle" type="button" aria-controls="login-password" hidden>Show</button>
+                    </div>
+                </div>
                 <button class="btn btn--primary btn--block" type="submit">Log in</button>
             </form>
             <!-- second step, only for users with 2FA: shown by login.js after the password was accepted -->

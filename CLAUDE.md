@@ -148,6 +148,8 @@ Layout of `static/` (made to grow — a new feature adds files, it does not rewr
 - `js/components/<name>.js` — one file per reusable piece: `sidebar.js` (menu; a new page = one line in `PAGES`), `type-tiles.js`, `file-list.js`.
 - `js/lib/` — third-party library files stored here (never a CDN), license header kept, read before adding: `qrcodegen.js` (QR codes).
 - `js/file-types.js` — the file types for tiles and icons (from the extension, display only; a new type = one entry + `.icon--<id>` and `.type--<id>` in CSS).
+- `js/file-sort.js` — the sort orders of the file list (`SORTS`; a new order = one entry). Display only, in the browser.
+- `js/components/password-toggle.js` — "Show/Hide" button in password fields (`setupPasswordToggles(form)`). HTML per field: `<div class="password">` with the input (with an `id`) and `<button class="password__toggle" type="button" aria-controls="<id>" hidden>`; the label is a `<label for>` outside that div (a button inside a `<label>` is invalid HTML).
 - `SecurityConfig` permits GET only on the listed pages and on `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/js/lib/*.js`, `/img/*.svg` (one list in one place). A new page = add it to that list + its test.
 
 Rules for every step:
@@ -177,6 +179,13 @@ Steps:
 - Order: ZAP run (5.8) → merge `frontend` into `main`; then new backend features on a new branch from `main`. The teammate who started the frontend has no time right now, so the user and Claude continue it.
 
 OWASP ZAP: the Postman collection is sent through ZAP as a proxy (ZAP on port 8090, because the app uses 8080/8081), then an active scan. Findings are in "Threat model notes" below.
+
+## Phase UX (frontend only, no backend change) — branch `feature/frontend-ux`, UX.1 written
+Small frontend improvements that need no backend change, so they can't conflict with the teammate's backend work (roles/admin, sessions). Only files in `static/` (plus docs). The teammate reviews the branch before it goes into `main`. Same rules as Phase 5.
+- UX.1 — written (not committed): sort menu on My files (`js/file-sort.js`: newest, oldest, name A–Z, Z–A; `Intl.Collator` numeric, case-insensitive; a sorted copy, never a request); "Show/Hide" button in every password field (login, register, 2FA disable; `js/components/password-toggle.js`): only switches `type`, every field goes back to `password` on submit and on the 2FA code step. Checked in the browser on the Docker app.
+- UX.2 — "Session expired" message: when `api.js` sends the user to the login page after a 401, add a fixed flag (`?expired=1`) and show a fixed text on the login page; nothing from the URL is put into the page.
+- UX.3 — upload several files at once with a progress bar per file (still one `POST /files/upload` per file, CSRF header; the server checks each one).
+- UX.4 — file preview (= 5.13 above).
 
 ## Phase 2FA (two-factor authentication, TOTP) — DONE, branch `feature/2fa`
 Optional per user; users who never enable 2FA keep working exactly as before (all pre-2FA tests unchanged). The rules are in "Security rules" above, the endpoints in "API contract for the frontend" below.

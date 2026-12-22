@@ -3,7 +3,8 @@ import { api } from "../api.js";
 import { renderFileList } from "../components/file-list.js";
 import { renderSidebar } from "../components/sidebar.js";
 import { renderTypeTiles } from "../components/type-tiles.js";
-import { $, formatBytes, hideMessage, setBusy, showMessage } from "../dom.js";
+import { $, el, formatBytes, hideMessage, setBusy, showMessage } from "../dom.js";
+import { SORTS, sortFiles } from "../file-sort.js";
 import { fileTypeOf } from "../file-types.js";
 
 const uploadForm = $("#upload-form");
@@ -22,9 +23,11 @@ const listError = $("#list-error");
 const loading = $("#files-loading");
 const empty = $("#files-empty");
 const count = $("#file-count");
+const sortSelect = $("#sort");
 
 let files = [];            // all files of the user, as the server sent them
 let chosenType = null;     // a file type id, or null for all types
+let sortId = SORTS[0].id;  // an id from file-sort.js
 
 // ---------- list ----------
 
@@ -58,13 +61,21 @@ function draw() {
             draw();
         },
     });
-    renderFileList(list, visible, { onDelete: deleteFile });
+    renderFileList(list, sortFiles(visible, sortId), { onDelete: deleteFile });
     count.textContent = String(visible.length);
     empty.hidden = visible.length > 0;
     empty.textContent = files.length === 0 ? "No files yet. Upload your first one." : "No files match.";
 }
 
 search.addEventListener("input", draw);
+
+// "Sort" menu: one option per entry in file-sort.js
+sortSelect.append(...SORTS.map((sort) => el("option", { text: sort.label, attrs: { value: sort.id } })));
+sortSelect.value = sortId;
+sortSelect.addEventListener("change", () => {
+    sortId = sortSelect.value;
+    draw();
+});
 
 // ---------- delete ----------
 

@@ -2,6 +2,7 @@
 // The server checks everything (session, CSRF, password, codes, replay); this page only shows the forms
 // and the server's own messages.
 import { api, goToLogin } from "../api.js";
+import { setupPasswordToggles } from "../components/password-toggle.js";
 import { clearQrCode, drawQrCode } from "../components/qr-code.js";
 import { renderSidebar } from "../components/sidebar.js";
 import { themeSwitch } from "../components/theme-switch.js";
@@ -27,6 +28,7 @@ const confirmButton = $("button[type=submit]", confirmForm);
 const cancelButton = $("#setup-cancel");
 const disableForm = $("#disable-form");
 const disableButton = $("button[type=submit]", disableForm);
+setupPasswordToggles(disableForm);
 
 function clearMessages() {
     hideMessage(info);

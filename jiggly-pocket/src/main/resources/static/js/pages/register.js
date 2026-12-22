@@ -1,8 +1,10 @@
 // Register page (register.html).
 import { api } from "../api.js";
+import { setupPasswordToggles } from "../components/password-toggle.js";
 import { $, hideMessage, setBusy, showMessage } from "../dom.js";
 
 const form = $("#register-form");
+setupPasswordToggles(form);
 const errorBox = $("#form-error");
 const submit = $("button[type=submit]", form);
 
