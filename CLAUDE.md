@@ -59,7 +59,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 - Secrets come from environment / `.env` (never committed). Never hardcode keys.
 - Database access: only Spring Data derived queries or parameterized JPQL/SQL — never SQL built by string concatenation.
 - Schema: Flyway owns it (`ddl-auto: validate`, Hibernate never changes tables). Never edit a migration that has been applied; add `V2__...`, `V3__...` instead. Constraints (unique email, FK `documents.user_id → users.id` on delete cascade) are the safety net behind the Java checks.
-- No personal data in logs: SQL logging off (`org.hibernate.SQL`, bound parameters), Postgres error details off (`logServerErrorDetail: false`), log ids only.
+- No personal data in logs: SQL logging off (`org.hibernate.SQL`, bound parameters), Postgres error details off (`logServerErrorDetail: false`), log ids only. Values from the request (method, path) go into the log only through `GlobalExceptionHandler.oneLine` (no line breaks, no log injection).
 - Postgres published only on loopback (`127.0.0.1:5432`): local `java -jar` can connect, other machines can't. The app container reaches it by service name `postgres`.
 - Containers get only the variables they need, listed one by one in `compose.yaml` (no `env_file`): the app gets `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `JIGGLY_DB_URL`, `JIGGLY_STORAGE_DIR`; Postgres never gets the encryption key.
 - The app container runs as the non-root user `spring`; the uploads volume (`/data/uploads`) is owned by `spring` with mode 700.
@@ -108,12 +108,12 @@ Suggested order (each depends on the ones before it):
 
 Open questions for the user (ask when the related feature starts): deadline and next presentation date; hosting/cloud account for deployment; which OAuth providers; whether the frontend teammate takes back any part.
 
-## Phase CI (GitHub Actions) — CI.1–CI.3 DONE, CI.4 waits for its first green run
+## Phase CI (GitHub Actions) — CI.1–CI.4 DONE, next CI.6 (CI.5 later)
 Work on branch `feature/ci`. The repo is public, so CodeQL and the Security tab are free. Proposed steps, the user confirms each one:
 - CI.1 — DONE: `.github/workflows/ci.yml` (must be in `workflows/`, GitHub ignores it elsewhere): on every push and pull request `./mvnw -B -pl jiggly-pocket -am verify` on `ubuntu-latest` with Temurin 25; test reports uploaded only on failure. First green run 2026-12-22. Not done yet: the demo that a weakened security rule turns CI red (steps in TESTING.md section 2).
 - CI.2 — DONE: `.github/dependabot.yml`: Maven, GitHub Actions, Dockerfile; weekly, 7 days cooldown, small Maven updates grouped. Postgres is left out on purpose (a major version needs a volume migration), Java major versions are ignored. GitHub reads it only from `main`; the switches are in the GitHub settings (TESTING.md section 2). Pull requests are never merged automatically. The `maven` build image is ignored too: its tag contains the Java version, and the first run offered Java 27 through it (CI stayed green because it doesn't build the image yet, see CI.4). Tomcat and Jackson versions come from Spring Boot: fix them by updating Spring Boot, not one by one. First result: T16.
-- CI.3 — `.github/workflows/codeql.yml` written: Java (compiled, no tests), JavaScript and the workflow files, rule set `security-extended`; on pull requests into `main`, pushes to `main` and Mondays. Only this job gets `security-events: write`. Merged, all runs green. Not confirmed yet: whether the list in the Security tab is empty (only the user can see it).
-- CI.4 — `.github/workflows/dockerimage-scan.yml` (written by the user): builds the image and scans it with Trivy on pull requests into `main`, `main` and Mondays; red only for HIGH/CRITICAL findings that have a fix. First run was red, see T17.
+- CI.3 — `.github/workflows/codeql.yml` written: Java (compiled, no tests), JavaScript and the workflow files, rule set `security-extended`; on pull requests into `main`, pushes to `main` and Mondays. Only this job gets `security-events: write`. DONE. A green run doesn't mean "no findings": look at Security → Code scanning (only people with write access see it). First findings: T18.
+- CI.4 — `.github/workflows/dockerimage-scan.yml` (written by the user): builds the image and scans it with Trivy on pull requests into `main`, `main` and Mondays; red only for HIGH/CRITICAL findings that have a fix. DONE: first run was red (T17), green after the fix.
 - CI.5 (later) — ZAP baseline scan against the app started in the pipeline, with a random throwaway key.
 - CI.6 — branch protection on `main`: merge only when CI is green (the user sets it in GitHub).
 
@@ -248,7 +248,13 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 - T17 — known vulnerabilities in the Docker base image — FOUND by the first Trivy scan (CI.4), FIXED in the `Dockerfile`.
   - Found: 11 HIGH, 0 CRITICAL, none in our Java libraries: 6 in Ubuntu packages (glibc CVE-2026-136270, shadow-utils CVE-2026-150246, both local privilege escalation) and 5 in `/usr/bin/pebble`, a service manager that comes with the base image and that nothing here uses.
   - Fixed: the runtime stage runs `apt-get upgrade` (security updates released after the base image was built) and removes `pebble` (smaller attack surface).
-  - Proof: fixed package versions checked in the built image, `pebble` gone, the app starts in it as user `spring`; the Trivy run on the pull request must turn green.
+  - Proof: fixed package versions checked in the built image, `pebble` gone, the app starts in it as user `spring`; the Trivy run is green (2026-12-22).
+
+- T18 — log injection — FOUND by CodeQL (CI.3, 2 medium alerts, `GlobalExceptionHandler`), not exploitable, HARDENED anyway.
+  - Found: request method and path were written to the log unchecked; with a line break in them an attacker could add fake log lines.
+  - Checked: seven variants (raw and encoded CR/LF in path and method) against the running app: Tomcat and Spring Security refuse them, no fake line reached the log.
+  - Fixed: `oneLine` replaces CR and LF before logging, so we don't depend on the framework alone.
+  - Proof: `GlobalExceptionHandlerLogTests` (fail without the fix); the two alerts must close after the merge.
 
 - ZAP false positive — "SQL injection" on `POST /auth/register` — CAUSE FIXED.
   - Cause: with several validation errors, `GlobalExceptionHandler` returned the first one, but Bean Validation reports violations in no fixed order (a HashSet). The identical request `{"email":"short@test.com AND 1=2 --","password":"1234567"}` returned sometimes "Invalid email", sometimes the password message; ZAP saw the response change with its SQL payload and reported injection. There is no SQL injection: Spring Data queries are parameterized and the request never reaches the database.
