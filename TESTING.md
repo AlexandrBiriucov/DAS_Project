@@ -80,6 +80,21 @@ No run at all after a push: the file must be in `.github/workflows/`, GitHub ign
 To see that CI really catches a weakened security rule: on a throwaway branch, disable one check (e.g. CSRF in
 `SecurityConfig`), push, and the run must turn red and name the failing test. Delete the branch afterwards, never merge it.
 
+### Library updates (Dependabot)
+
+`.github/dependabot.yml`: every Monday GitHub looks for new versions of the Java libraries, the GitHub Actions and the
+Docker images, and opens pull requests. It works only once the file is on `main`.
+
+One-time switches on GitHub: repository → **Settings** → **Advanced Security**: turn on **Dependency graph**,
+**Automatic dependency submission** (also finds libraries that come in through Spring, e.g. Tomcat),
+**Dependabot alerts** and **Dependabot security updates**.
+
+| Where | What |
+|---|---|
+| **Pull requests** tab | the updates; look at the CI symbol: green → read what changed, then merge; red → don't merge, the update breaks something |
+| **Security** tab → **Dependabot** | known vulnerabilities in our libraries |
+| **Insights** → **Dependency graph** → **Dependabot** | last check, errors in the file, button **Check for updates** |
+
 ## 3A. Start the app locally (mode A, port 8080)
 
 The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.

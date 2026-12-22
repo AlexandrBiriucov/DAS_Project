@@ -108,10 +108,10 @@ Suggested order (each depends on the ones before it):
 
 Open questions for the user (ask when the related feature starts): deadline and next presentation date; hosting/cloud account for deployment; which OAuth providers; whether the frontend teammate takes back any part.
 
-## Phase CI (GitHub Actions) — CI.1 DONE, next CI.2
+## Phase CI (GitHub Actions) — CI.1 DONE, CI.2 file written, next CI.3
 Work on branch `feature/ci`. The repo is public, so CodeQL and the Security tab are free. Proposed steps, the user confirms each one:
 - CI.1 — DONE: `.github/workflows/ci.yml` (must be in `workflows/`, GitHub ignores it elsewhere): on every push and pull request `./mvnw -B -pl jiggly-pocket -am verify` on `ubuntu-latest` with Temurin 25; test reports uploaded only on failure. First green run 2026-12-22. Not done yet: the demo that a weakened security rule turns CI red (steps in TESTING.md section 2).
-- CI.2 — Dependabot (Maven, GitHub Actions, Docker).
+- CI.2 — `.github/dependabot.yml` written: Maven, GitHub Actions, Dockerfile; weekly, 7 days cooldown, small Maven updates grouped. Postgres is left out on purpose (a major version needs a volume migration), Java major versions are ignored. Active only after the merge into `main` and after the user turned on the switches in the GitHub settings (TESTING.md section 2). Pull requests are never merged automatically.
 - CI.3 — CodeQL for Java and JavaScript.
 - CI.4 — Docker image build + Trivy scan (suggested: fail only on HIGH/CRITICAL findings that have a fix; the user decides).
 - CI.5 (later) — ZAP baseline scan against the app started in the pipeline, with a random throwaway key.
