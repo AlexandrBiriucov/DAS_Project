@@ -108,11 +108,11 @@ Suggested order (each depends on the ones before it):
 
 Open questions for the user (ask when the related feature starts): deadline and next presentation date; hosting/cloud account for deployment; which OAuth providers; whether the frontend teammate takes back any part.
 
-## Phase CI (GitHub Actions) — CI.1 and CI.2 DONE, next CI.3
+## Phase CI (GitHub Actions) — CI.1 and CI.2 DONE, CI.3 written, first run open
 Work on branch `feature/ci`. The repo is public, so CodeQL and the Security tab are free. Proposed steps, the user confirms each one:
 - CI.1 — DONE: `.github/workflows/ci.yml` (must be in `workflows/`, GitHub ignores it elsewhere): on every push and pull request `./mvnw -B -pl jiggly-pocket -am verify` on `ubuntu-latest` with Temurin 25; test reports uploaded only on failure. First green run 2026-12-22. Not done yet: the demo that a weakened security rule turns CI red (steps in TESTING.md section 2).
 - CI.2 — DONE: `.github/dependabot.yml`: Maven, GitHub Actions, Dockerfile; weekly, 7 days cooldown, small Maven updates grouped. Postgres is left out on purpose (a major version needs a volume migration), Java major versions are ignored. GitHub reads it only from `main`; the switches are in the GitHub settings (TESTING.md section 2). Pull requests are never merged automatically. The `maven` build image is ignored too: its tag contains the Java version, and the first run offered Java 27 through it (CI stayed green because it doesn't build the image yet, see CI.4). Tomcat and Jackson versions come from Spring Boot: fix them by updating Spring Boot, not one by one. First result: T16.
-- CI.3 — CodeQL for Java and JavaScript.
+- CI.3 — `.github/workflows/codeql.yml` written: Java (compiled, no tests), JavaScript and the workflow files, rule set `security-extended`; on pull requests into `main`, pushes to `main` and Mondays. Only this job gets `security-events: write`. Open: first run on GitHub, go through the findings with the user.
 - CI.4 — Docker image build + Trivy scan (suggested: fail only on HIGH/CRITICAL findings that have a fix; the user decides).
 - CI.5 (later) — ZAP baseline scan against the app started in the pipeline, with a random throwaway key.
 - CI.6 — branch protection on `main`: merge only when CI is green (the user sets it in GitHub).

@@ -1,0 +1,68 @@
+# CodeQL reads our own code and looks for security mistakes: SQL injection, path traversal, XSS, weak crypto, ...
+# It doesn't run the app. Results: GitHub -> Security -> Code scanning, and as comments in pull requests.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '30 5 * * 1'   # Mondays 05:30 UTC: new CodeQL rules also check code that hasn't changed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write   # only this job, only to store its results in the Security tab
+
+    strategy:
+      fail-fast: false         # a problem in one language doesn't stop the others
+      matrix:
+        include:
+          - language: java-kotlin
+            build-mode: manual # CodeQL watches the compiler, so it sees exactly the code we build
+          - language: javascript-typescript
+            build-mode: none
+          - language: actions  # the workflow files themselves
+            build-mode: none
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Java 25
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Start CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended   # more security rules than the default set
+
+      - name: Compile the Java code
+        if: matrix.language == 'java-kotlin'
+        run: ./mvnw -B -pl jiggly-pocket -am clean compile   # no tests here, ci.yml runs them
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
