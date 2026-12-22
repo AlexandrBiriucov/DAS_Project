@@ -175,9 +175,10 @@ public class GlobalExceptionHandler {
     /**
      * For values from the request that go into the log: no line breaks, so nobody can write a fake log line
      * (log injection). Tomcat and Spring Security already refuse such requests; this is the second layer.
+     * Two plain replace calls on purpose: CodeQL doesn't recognize a regex like [\\r\\n] as protection.
      */
     private static String oneLine(String value) {
-        return value == null ? "" : value.replaceAll("[\\r\\n]", "_");
+        return value == null ? "" : value.replace("\r", "_").replace("\n", "_");
     }
 
     private static ResponseEntity<Map<String, String>> error(HttpStatusCode status, String message) {
