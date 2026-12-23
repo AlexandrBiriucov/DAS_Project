@@ -6,6 +6,8 @@ import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.springframework.stereotype.Service;
 
+import java.util.Locale;
+
 
 @Service
 public class AdminService {
@@ -43,8 +45,13 @@ public class AdminService {
 
     }
 
-    public UserPage users(int page){
-        var found = userRepository.findPage(page, PAGE_SIZE);
+    /** Emails are stored in lower case (UserService), so the search text must be too. */
+    private static String normalize(String search) {
+        return search.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public UserPage users(String search, int page) {
+        var found = userRepository.findPage(normalize(search), page, PAGE_SIZE);
         // one query for the files of all users on this page, not one per user
         var fileCounts = documentRepository.countByOwners(found.users().stream().map(UserSummary::id).toList());
         var users = found.users().stream()

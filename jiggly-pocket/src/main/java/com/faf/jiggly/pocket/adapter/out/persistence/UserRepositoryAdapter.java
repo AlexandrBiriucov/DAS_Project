@@ -102,8 +102,11 @@ public class UserRepositoryAdapter implements UserRepository {
 
     /** Sorted by email (unique), so no user appears on two pages or on none. */
     @Override
-    public UserPage findPage(int page, int size) {
-        var result = jpa.findAll(PageRequest.of(page, size, Sort.by("email")));
+    public UserPage findPage(String search, int page, int size) {
+        var pageRequest = PageRequest.of(page, size, Sort.by("email"));
+        var result = search.isEmpty()
+                ? jpa.findAll(pageRequest)
+                : jpa.findByEmailContaining(search, pageRequest);
         var users = result.getContent().stream()
                 .map(UserRepositoryAdapter::toSummary)
                 .toList();

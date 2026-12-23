@@ -1,6 +1,8 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import com.faf.jiggly.pocket.domain.model.Role;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -28,6 +30,9 @@ interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, UUID> {
     long countByLockedTrue();
 
     long countByTotpEnabledTrue();
+
+    /** Spring Data passes the text as a bound parameter and escapes % and _, so they match only themselves. */
+    Page<UserJpaEntity> findByEmailContaining(String text, Pageable pageable);
 
     /**
      * Replay protection in one atomic statement: stores the time step only if it is newer than the last accepted

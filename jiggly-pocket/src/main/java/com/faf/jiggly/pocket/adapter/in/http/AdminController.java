@@ -5,6 +5,8 @@ import com.faf.jiggly.pocket.domain.usecase.AdminService;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import com.faf.jiggly.pocket.domain.model.UserPage;
 
@@ -13,7 +15,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
 
 
 
@@ -37,13 +38,20 @@ public class AdminController {
 
 
     /**
-     * One page of all accounts, sorted by email. The page size is fixed in AdminService.
-     * The upper limit is there because page * size must fit into an int, otherwise the query fails with a 500.
+     * One page of the accounts whose email contains {@code search} (empty: all accounts), sorted by email.
+     * The page size is fixed in AdminService. The upper limit is there because page * size must fit into an int,
+     * otherwise the query fails with a 500.
      */
     @GetMapping("/users")
-    public UserPage users(@RequestParam(defaultValue = "0")
+    public UserPage users(@RequestParam(defaultValue = "")
+                          @Size(max = 254, message = "Search text is too long")
+                          @Pattern(regexp = InputRules.NO_CONTROL_CHARS, message = "Search text must not contain control characters")
+                          String search,
+
+                          @RequestParam(defaultValue = "0")
                           @Min(value = 0, message = "Page must not be negative")
-                          @Max(value = 1_000_000, message = "Page is too large") int page) {
-        return adminService.users(page);
+                          @Max(value = 1_000_000, message = "Page is too large")
+                          int page) {
+        return adminService.users(search, page);
     }
 }

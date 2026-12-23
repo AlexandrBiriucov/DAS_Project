@@ -99,8 +99,8 @@ class UserRepositoryAdapterTests {
         var racingRepository = new UserRepository() {
 
             @Override
-            public UserPage findPage(int page, int size) {
-                return userRepository.findPage(page, size);
+            public UserPage findPage(String search, int page, int size) {
+                return userRepository.findPage(search, page, size);
             }
 
             @Override

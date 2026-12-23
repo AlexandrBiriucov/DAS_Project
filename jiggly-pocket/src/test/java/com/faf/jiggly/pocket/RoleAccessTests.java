@@ -23,9 +23,11 @@ import tools.jackson.databind.ObjectMapper;
 import java.net.CookieManager;
 import java.net.HttpCookie;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -284,7 +286,7 @@ class RoleAccessTests {
         // past SecurityConfig: only @PreAuthorize is left
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 new AuthenticatedUser(UUID.randomUUID().toString()), null, AuthorityUtils.createAuthorityList("ROLE_USER")));
-        assertThatThrownBy(() -> adminController.users(0)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> adminController.users("", 0)).isInstanceOf(AccessDeniedException.class);
     }
 
     @Test
@@ -337,7 +339,7 @@ class RoleAccessTests {
         statistics.setStatisticsEnabled(true);
         try {
             statistics.clear();
-            assertThat(adminService.users(0).users()).hasSize(20);
+            assertThat(adminService.users("", 0).users()).hasSize(20);
             assertThat(statistics.getPrepareStatementCount()).isEqualTo(3);   // the page, the total, the file counts
         } finally {
             statistics.setStatisticsEnabled(false);
@@ -388,5 +390,82 @@ class RoleAccessTests {
         }
         var tooMuch = admin.send("GET", "/admin/users?size=1000");
         assertThat(JSON.readTree(tooMuch.body()).get("users").size()).isEqualTo(20);   // "size" is ignored
+    }
+
+    // ---------- GET /admin/users?search= (R.4a) ----------
+
+    private void insertUser(String email) {
+        jdbc.update("insert into users (id, email, password_hash) values (?, ?, 'x')", UUID.randomUUID(), email);
+    }
+
+    /** The emails found, through HTTP with the text URL-encoded. */
+    private List<String> search(String text) throws Exception {
+        var response = admin().send("GET", "/admin/users?search=" + URLEncoder.encode(text, StandardCharsets.UTF_8));
+        assertThat(response.statusCode()).as(text).isEqualTo(200);
+        return JSON.readTree(response.body()).get("users").valueStream().map(user -> user.get("email").asString()).toList();
+    }
+
+    @Test
+    void searchFindsAPartOfTheEmail() throws Exception {
+        var mark = UUID.randomUUID().toString();   // only in these two emails
+        insertUser("ali-" + mark + "@test.com");
+        insertUser("bob-" + mark + "@test.com");
+
+        assertThat(search(mark)).containsExactly("ali-" + mark + "@test.com", "bob-" + mark + "@test.com");
+        assertThat(search("ali-" + mark)).containsExactly("ali-" + mark + "@test.com");
+        assertThat(search("  ALI-" + mark.toUpperCase() + " ")).containsExactly("ali-" + mark + "@test.com");
+        assertThat(search(UUID.randomUUID().toString())).isEmpty();
+    }
+
+    @Test
+    void emptySearchMeansAllAccounts() throws Exception {
+        var all = jdbc.queryForObject("select count(*) from users", Integer.class);
+        for (var query : List.of("", "?search=", "?search=%20%20")) {
+            var body = JSON.readTree(admin().send("GET", "/admin/users" + query).body());
+            assertThat(body.get("totalUsers").asInt()).as(query).isEqualTo(all);
+        }
+    }
+
+    @Test
+    void searchTextIsNeverSqlOrAWildcard() throws Exception {
+        var mark = UUID.randomUUID().toString();
+        insertUser("a_b-" + mark + "@test.com");
+        insertUser("a%b-" + mark + "@test.com");
+        insertUser("axb-" + mark + "@test.com");
+
+        // as wildcards, both would find all three
+        assertThat(search("a_b-" + mark)).containsExactly("a_b-" + mark + "@test.com");
+        assertThat(search("a%b-" + mark)).containsExactly("a%b-" + mark + "@test.com");
+        for (var attack : List.of("' or 1=1 --", "'; drop table users; --", "\\' or ''='")) {
+            assertThat(search(attack)).as(attack).isEmpty();
+        }
+    }
+
+    @Test
+    void searchHasItsOwnPages() throws Exception {
+        var mark = UUID.randomUUID().toString();
+        for (int i = 10; i < 31; i++) {   // 21 matches
+            insertUser(i + "-" + mark + "@test.com");
+        }
+
+        var second = JSON.readTree(admin().send("GET", "/admin/users?page=1&search=" + mark).body());
+
+        assertThat(second.get("totalUsers").asInt()).isEqualTo(21);
+        assertThat(second.get("totalPages").asInt()).isEqualTo(2);
+        assertThat(second.get("users").size()).isEqualTo(1);
+        assertThat(second.get("users").get(0).get("email").asString()).isEqualTo("30-" + mark + "@test.com");
+    }
+
+    @Test
+    void faultySearchIsAClientError() throws Exception {
+        var admin = admin();
+        assertThat(admin.send("GET", "/admin/users?search=" + "a".repeat(254)).statusCode()).isEqualTo(200);
+
+        var tooLong = admin.send("GET", "/admin/users?search=" + "a".repeat(255));
+        assertThat(tooLong.statusCode()).isEqualTo(400);
+        assertThat(tooLong.body()).isEqualTo("{\"error\":\"Search text is too long\"}");
+        for (var control : List.of("%00", "a%0Ab", "%7F")) {
+            assertThat(admin.send("GET", "/admin/users?search=" + control).statusCode()).as(control).isEqualTo(400);
+        }
     }
 }

@@ -444,6 +444,10 @@ User list, as admin: `await (await fetch('/admin/users')).json()` → 20 account
 with `?page=1`. Each has only `id, email, role, locked, twoFactorEnabled, createdAt, fileCount` (never a password hash, a 2FA
 secret or a file name). `?page=-1`, `?page=abc` and `?page=2147483647` → 400, `?size=1000` is ignored.
 
+Search by a part of the email: `/admin/users?search=ali` (upper/lower case doesn't matter, combine with `&page=1`).
+Empty → all accounts, no match → empty list, over 254 characters or control characters (`?search=%00`) → 400. `%`, `_`
+and `' or 1=1 --` are ordinary text: they find only emails that really contain them.
+
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
 and reload "My files": she lands on Settings, without logging in again. **Change it back** with `role = 'USER'`.
