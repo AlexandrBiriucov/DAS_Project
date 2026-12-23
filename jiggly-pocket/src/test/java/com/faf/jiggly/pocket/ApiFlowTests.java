@@ -267,7 +267,7 @@ class ApiFlowTests {
         var me = json(get(alice, "/auth/me"));
         assertThat(me.get("id").asString()).isEqualTo(aliceId);
         assertThat(me.get("email").asString()).isEqualTo(aliceEmail);   // the stored (lower-case) email
-        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "twoFactorEnabled");   // never the hash
+        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "role", "twoFactorEnabled");   // never the hash
 
         assertThat(json(get(bob, "/auth/me")).get("email").asString()).isEqualTo(bobEmail);
     }

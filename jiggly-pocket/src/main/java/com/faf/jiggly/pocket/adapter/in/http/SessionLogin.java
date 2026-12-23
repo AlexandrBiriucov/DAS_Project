@@ -48,7 +48,7 @@ public class SessionLogin {
 
         var principal = new AuthenticatedUser(userId);
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, AuthorityUtils.createAuthorityList("ROLE_USER"));
+                principal, null, AuthorityUtils.NO_AUTHORITIES);   // rights are added per request: CurrentRoleFilter
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);

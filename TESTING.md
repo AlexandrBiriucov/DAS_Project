@@ -421,8 +421,24 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | Settings: QR code made locally | F12 → Network, click **Turn on** | only `POST /auth/2fa/setup` to this app; no request to any other site (the QR code is drawn by `js/lib/qrcodegen.js`) |
 | Settings without login | log out, open `/settings.html` | sent to the login page |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
-| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
+| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","role":"USER","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
+
+### Roles (USER and ADMIN)
+
+| | not logged in | USER | ADMIN |
+|---|---|---|---|
+| `/files...` (list, upload, download, delete) | 401 | own files | 403 `{"error":"Forbidden"}`: admins have no files |
+| `/admin/...` | 401 | 403 | allowed (404 for now: the endpoints come in R.4) |
+| `/auth/me`, 2FA settings, logout | 401 | yes | yes |
+
+In the browser: log in as admin → you land on **Settings**, the menu has no "My files". Then F12 → Console:
+`(await fetch('/files')).status` → `403` (the server refuses, not only the menu), `(await fetch('/admin/users')).status`
+→ `404`. The same two lines as a normal user → `200` and `403`.
+
+The role is read from the database on every request. To see it, stay logged in as Alice, run
+`docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
+and reload "My files": she lands on Settings, without logging in again. **Change it back** with `role = 'USER'`.
 
 ### Frontend files (Phase 5)
 
@@ -501,7 +517,7 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select version, descri
 Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
-From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (both not checked by the app yet, from R.3/R.4).
+From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what; `locked` is not checked yet, from R.4).
 Every account must be a normal, unlocked user, except the first admin:
 
 ```powershell

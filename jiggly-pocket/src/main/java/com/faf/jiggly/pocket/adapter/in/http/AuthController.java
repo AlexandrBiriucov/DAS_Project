@@ -121,14 +121,15 @@ public class AuthController {
     }
 
     /**
-     * The logged-in user's own {"id", "email", "twoFactorEnabled"}, so the frontend can show "Logged in as ...".
+     * The logged-in user's own {"id", "email", "role", "twoFactorEnabled"}, so the frontend can show "Logged in as ...".
      * Read from the database by the session's user id. Never the password hash or the 2FA secret.
+     * The role is only for showing the right page; the server checks it on every request itself.
      */
     @GetMapping("/me")
     public Map<String, Object> me(@AuthenticationPrincipal AuthenticatedUser principal) {
         var user = userService.findById(principal.userId())
                 .orElseThrow(() -> new IllegalStateException("User not found"));
         return Map.of("id", user.id().asString(), "email", user.email(),
-                "twoFactorEnabled", user.twoFactor().enabled());
+                "role", user.role().name(), "twoFactorEnabled", user.twoFactor().enabled());
     }
 }

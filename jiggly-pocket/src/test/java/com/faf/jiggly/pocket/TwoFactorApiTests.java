@@ -255,7 +255,7 @@ class TwoFactorApiTests {
 
         var me = json(get(client, "/auth/me"));
 
-        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "twoFactorEnabled");
+        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "role", "twoFactorEnabled");
         assertThat(me.get("twoFactorEnabled").isBoolean()).isTrue();
         assertThat(me.get("twoFactorEnabled").asBoolean()).isFalse();
     }

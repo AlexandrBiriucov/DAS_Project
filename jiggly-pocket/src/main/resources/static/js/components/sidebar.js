@@ -4,18 +4,20 @@
 import { api } from "../api.js";
 import { clear, el } from "../dom.js";
 
+// `role`: only shown to that role. Just for looks: the server checks the role on every request itself.
 const PAGES = [
-    { href: "/files.html", label: "My files", icon: "files" },
+    { href: "/files.html", label: "My files", icon: "files", role: "USER" },
     { href: "/settings.html", label: "Settings", icon: "settings" },
 ];
 
-/** Fills <nav id="sidebar"> for the logged-in `user` ({id, email, twoFactorEnabled}). */
+/** Fills <nav id="sidebar"> for the logged-in `user` ({id, email, role, twoFactorEnabled}). */
 export function renderSidebar(nav, user) {
     clear(nav);
+    const pages = PAGES.filter((page) => !page.role || page.role === user.role);
     nav.append(
-        el("a", { class: "brand", attrs: { href: "/files.html" } },
+        el("a", { class: "brand", attrs: { href: pages[0].href } },
             el("img", { attrs: { src: "/img/logo.svg", alt: "", width: 28, height: 28 } }), "Jiggly"),
-        ...PAGES.map(pageLink),
+        ...pages.map(pageLink),
         el("div", { class: "sidebar__bottom" },
             el("p", { class: "sidebar__user", text: user.email }),
             logoutButton()));

@@ -1,23 +1,31 @@
 package com.faf.jiggly.pocket.config;
 
+import com.faf.jiggly.pocket.adapter.in.http.CurrentRoleFilter;
+import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import java.io.IOException;
+import java.util.Arrays;
 
 /**
  * Session-based security for the JSON API.
@@ -25,6 +33,7 @@ import java.io.IOException;
  */
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity   // second layer: @PreAuthorize on the controllers
 public class SecurityConfig {
 
     /**
@@ -42,7 +51,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    SecurityContextRepository securityContextRepository,
-                                                   CsrfTokenRepository csrfTokenRepository) throws Exception {
+                                                   CsrfTokenRepository csrfTokenRepository,
+                                                   UserService userService) throws Exception {
        
                  http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login").permitAll()
@@ -52,7 +62,13 @@ public class SecurityConfig {
                         // frontend files: GET only; POST/PUT/DELETE on these paths still need login + CSRF
                         .requestMatchers(HttpMethod.GET, PUBLIC_STATIC_FILES).permitAll()
                         .requestMatchers("/error").permitAll()
+                        // separation of duties: files are for normal users only, an admin has none
+                        .requestMatchers("/files", "/files/**").hasRole("USER")
+                        .requestMatchers("/admin", "/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())   // deny by default
+
+                // the role comes from the database on every request, right before the rules above are checked
+                .addFilterBefore(new CurrentRoleFilter(userService, publicStaticFiles()), AuthorizationFilter.class)
 
                 .securityContext(context -> context.securityContextRepository(securityContextRepository))
 
@@ -82,6 +98,12 @@ public class SecurityConfig {
                                 writeJsonError(response, HttpStatus.FORBIDDEN, "Forbidden")));
 
         return http.build();
+    }
+
+    private static RequestMatcher publicStaticFiles() {
+        return new OrRequestMatcher(Arrays.stream(PUBLIC_STATIC_FILES)
+                .<RequestMatcher>map(path -> PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, path))
+                .toList());
     }
 
     /** Where the logged-in user is kept between requests: the HTTP session. */

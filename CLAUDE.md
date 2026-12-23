@@ -30,7 +30,7 @@ change should keep (or add) the tests that prove it.
 
 ## Structure (hexagonal / ports and adapters) — keep it this way
 `jiggly-pocket/src/main/java/com/faf/jiggly/pocket/`
-- `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `SessionLogin` (the only place that starts a session: full login or pending-2FA marker, both with a new session id and CSRF token), `PendingTwoFactorLogin` (session marker: user id, attempt counter, expiry), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
+- `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `SessionLogin` (the only place that starts a session: full login or pending-2FA marker, both with a new session id and CSRF token), `PendingTwoFactorLogin` (session marker: user id, attempt counter, expiry), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `CurrentRoleFilter` (role per request), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
 - `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt), `ClockConfig` (`Clock` bean: the only source of "now" for TOTP), `FirstAdminConfig` (runs `FirstAdminService` at every start)
 - `domain/model` — records (`User` incl. `TwoFactor`, `Role` and `locked`, `UserId`, `Role` (USER, ADMIN), `TwoFactor` (encrypted secrets only), `Document`, `DocumentDraft`, `DocumentSummary`)
 - `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file), `TotpService` (RFC 6238: secret, otpauth URL, verify ±1 step in constant time) with the package-private `Base32` codec, `TwoFactorService` (setup/confirm; encrypts secrets with `EncryptionService` before the repository)
@@ -47,6 +47,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 ## Security rules already in place — do not weaken
 - Passwords: BCrypt only. Never log passwords, file contents or keys.
 - Session regenerated on login (session fixation); cookie HttpOnly + SameSite=Strict.
+- Roles: the session holds only the user id, **no rights**. `CurrentRoleFilter` (right before the access rules) reads the role from the database on every request, so a change takes effect at once and a skipped filter means no rights (fail safe); a deleted account gets 401. `/files/**` only for USER, `/admin/**` only for ADMIN, in two layers: `SecurityConfig` and `@PreAuthorize` on the controller (every new admin controller needs it too). Wrong role → 403 `{"error":"Forbidden"}`. The frontend uses the role only to show the right pages.
 - Spring Security: only `POST /auth/register`, `POST /auth/login`, `POST /auth/2fa/verify` (needs the pending-2FA marker), `GET /auth/csrf` (and `/error`) are public, plus `GET` on the frontend files (explicit list `SecurityConfig.PUBLIC_STATIC_FILES`, never `/**`; served from `resources/static`); everything else needs login (401 JSON, never a redirect). Frontend files are readable by anyone, so never put secrets or user data in them, and never create `static/auth` or `static/files` (API paths).
 - CSRF on every state-changing request (POST, DELETE, PUT, PATCH) incl. register/login: `XSRF-TOKEN` cookie (readable by JS) → `X-XSRF-TOKEN` header; token rotated on login and cleared on logout (clients call `GET /auth/csrf` again after logout). GET requests never change data.
 - Headers: CSP `default-src 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, nosniff, `Referrer-Policy: no-referrer`.
@@ -119,7 +120,7 @@ The repo is public, so CodeQL and the Security tab are free. Proposed steps, the
 
 Rules for every workflow: `permissions: contents: read` (more only for the job that needs it), actions pinned to a full commit hash with the version as a comment, `persist-credentials: false` on checkout, a timeout, never a secret in the file.
 
-## Phase Roles (roles + admin) — R.1 and R.2 DONE, next R.3, branch `feature/roles`
+## Phase Roles (roles + admin) — R.1–R.3 DONE, next R.4, branch `feature/roles`
 Decided with the user (2026-12-23):
 - Two roles, one per user: USER (own files) and ADMIN (manages accounts). **Separation of duties: an admin has no files** (all `/files` endpoints refuse admins) and never sees other people's files, not even names or descriptions, only counts. Whoever wants both uses two accounts.
 - The first admin comes from the server configuration (`.env`: email + first password), created at startup only if there is no admin yet. Never by registering a certain email: emails are not verified, so an attacker could register it first. If the email already belongs to a normal account: don't promote it, log an error. Admins can't make other admins.
@@ -130,7 +131,7 @@ Decided with the user (2026-12-23):
 Steps:
 - R.1 — DONE: `V3__add_roles.sql` (`role varchar(20) not null default 'USER'` + check `users_role_known`, `locked boolean not null default false`), enum `Role`, `User.role`/`User.locked`. Nothing checks them yet: the app behaves as before. `role` and `locked` are `updatable = false` in `UserJpaEntity`: saving an entity writes the whole row, so an old copy (e.g. during a 2FA change) would undo a lock. **Change them only with their own UPDATE statement (R.4)**, never through `save`. Tests: `RolesMigrationTests` (real upgrade V2 → V3 with an existing user), `savingAnOldCopyOfTheUserNeverUndoesALock` (fails without `updatable = false`), `nobodyCanChooseARoleWhenRegistering`, `databaseRejectsUnknownRole`.
 - R.2 — DONE: `FirstAdminService` (domain) + `FirstAdminConfig` (runs it at startup, before the port opens). Admin exists → values ignored; nothing set → no admin; only one value, bad email (plain addresses only) or password under 16 characters / over 72 bytes → the app doesn't start; email already registered → never promoted, error in the log. The messages never contain the email or password. Until R.3 the admin is still treated like a normal user. No "change password" exists yet, so the admin keeps the first password (suggested as a feature soon after the roles). Tests: `FirstAdminServiceTests`, `FirstAdminStartupTests`; all cases also tried with the real jar.
-- R.3 — access rules: `/files` only for USER, `/admin/**` only for ADMIN, `/auth/me` returns the role.
+- R.3 — DONE: access rules as in "Security rules" (Roles), `/auth/me` returns `role`, `AccessDeniedException` → 403 in `GlobalExceptionHandler` (would have been a 500). Frontend: `PAGES` in `sidebar.js` has an optional `role`, admins go from `files.html` to Settings until R.6. R.4 adds the lock check to `CurrentRoleFilter`. Tests: `RoleAccessTests` (also passes with the `/files` rule removed from `SecurityConfig`: the second layer holds alone).
 - R.4 — admin API: list users, statistics, lock/unlock, lock takes effect at once.
 - R.5 — 2FA required for admins.
 - R.6 — admin page.
@@ -218,7 +219,7 @@ Auth:
 - `POST /auth/register` `{"email","password"}` → 201 `{"id"}`; 400 (validation: email max 254, password 8–128 characters and at most 72 bytes); 409 `{"error":"Email already registered"}`.
 - `POST /auth/login` `{"email","password"}` → 200 `{"id"}` (logged in), or 200 `{"twoFactorRequired":true}` (2FA on: NOT logged in yet, show the code form); 401 `{"error":"Invalid credentials"}`.
 - `POST /auth/2fa/verify` `{"code":"123456"}` (after `twoFactorRequired`) → 200 `{"id"}` (logged in); 401 `{"error":"Invalid code"}` (stay on the code form; 5 tries); 401 `{"error":"Log in first"}` (expired after 5 minutes, 5 wrong codes, or no password step: go back to the login form); 400 for anything that isn't 6 digits.
-- `GET /auth/me` → 200 `{"id","email","twoFactorEnabled"}`; 401 when not logged in.
+- `GET /auth/me` → 200 `{"id","email","role","twoFactorEnabled"}` (`role`: `USER` or `ADMIN`); 401 when not logged in.
 - `POST /auth/logout` → 204.
 
 2FA settings (logged in):
@@ -227,7 +228,7 @@ Auth:
 - `POST /auth/2fa/disable` `{"password","code"}` → 204 (2FA off); 401 `{"error":"Invalid password or code"}`; 409 `{"error":"2FA is not enabled"}`.
 - A code works only once: after confirm or a login, the next action needs the app's next code.
 
-Files (logged in):
+Files (logged in as USER; an admin gets 403 `{"error":"Forbidden"}`):
 - `GET /files` → 200 `[{"id","title","description","createdAt"}]`, newest first; `description` may be `null`.
 - `POST /files/upload` multipart: `file` (required), `description` (optional, max 500) → 201 `{"id"}`; 400 (empty, bad name, broken multipart), 413 (too large), 415 (type not allowed or extension doesn't match the content).
 - `GET /files/{id}` → 200 bytes as `application/octet-stream` attachment (file name in `Content-Disposition`); 404 `{"error":"Not found"}` (also for other users' files).

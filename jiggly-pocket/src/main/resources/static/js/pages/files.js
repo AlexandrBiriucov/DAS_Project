@@ -137,6 +137,10 @@ async function start() {
     } catch {
         return;
     }
+    if (me.role === "ADMIN") {   // admins have no files (the server refuses them); their own page comes in R.6
+        window.location.replace("/settings.html");
+        return;
+    }
     renderSidebar($("#sidebar"), me);
     $("#two-factor").classList.toggle("is-off", !me.twoFactorEnabled);
     $("#two-factor-text").textContent = me.twoFactorEnabled ? "2FA is on" : "2FA is off";
