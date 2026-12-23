@@ -4,6 +4,7 @@ import com.faf.jiggly.pocket.adapter.in.http.AdminController;
 import com.faf.jiggly.pocket.adapter.in.http.AuthenticatedUser;
 import com.faf.jiggly.pocket.adapter.in.http.FileController;
 import com.faf.jiggly.pocket.domain.usecase.AdminService;
+import com.faf.jiggly.pocket.domain.usecase.TotpTestCodes;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -28,6 +29,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -51,6 +53,7 @@ class RoleAccessTests {
 
     private static final String PASSWORD = "supersecret123";
     private static final String FORBIDDEN = "{\"error\":\"Forbidden\"}";
+    private static final String TURN_ON_2FA = "{\"error\":\"Turn on two-factor authentication first\"}";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Value("${local.server.port}")
@@ -98,6 +101,10 @@ class RoleAccessTests {
                     "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}");
         }
 
+        HttpResponse<String> code(String path, String code) throws Exception {
+            return send("POST", path, "application/json", "{\"code\":\"" + code + "\"}");
+        }
+
         HttpResponse<String> upload(String content) throws Exception {
             return send("POST", "/files/upload", "multipart/form-data; boundary=b", "--b\r\n"
                     + "Content-Disposition: form-data; name=\"file\"; filename=\"note.txt\"\r\n\r\n" + content + "\r\n--b--\r\n");
@@ -114,7 +121,23 @@ class RoleAccessTests {
         }
     }
 
+    /** Logged in as admin with 2FA, freshly set up each time (so no test has to wait for the next code). */
     private Browser admin() throws Exception {
+        var browser = adminWithout2fa();
+        turnOn2fa(browser);
+        return browser;
+    }
+
+    /** Returns the secret, i.e. what the authenticator app holds. */
+    private String turnOn2fa(Browser browser) throws Exception {
+        var secret = JSON.readTree(browser.send("POST", "/auth/2fa/setup").body()).get("secret").asString();
+        assertThat(browser.code("/auth/2fa/confirm", TotpTestCodes.currentCode(secret)).statusCode()).isEqualTo(204);
+        return secret;
+    }
+
+    private Browser adminWithout2fa() throws Exception {
+        jdbc.update("update users set totp_enabled = false, totp_secret = null, totp_pending_secret = null, "
+                + "totp_last_step = null where email = 'admin@jiggly.local'");
         var browser = new Browser();
         assertThat(browser.json("/auth/login", "admin@jiggly.local", "test-only-admin-password").statusCode()).isEqualTo(200);
         return browser;
@@ -175,7 +198,7 @@ class RoleAccessTests {
     void bothRolesManageTheirOwnAccount() throws Exception {
         assertThat(user(uniqueEmail()).send("GET", "/auth/me").body()).contains("\"role\":\"USER\"");
 
-        var admin = admin();
+        var admin = adminWithout2fa();
         assertThat(admin.send("GET", "/auth/me").body()).contains("\"role\":\"ADMIN\"");
         assertThat(admin.send("POST", "/auth/2fa/setup").statusCode()).isEqualTo(200);
         assertThat(admin.send("POST", "/auth/logout").statusCode()).isEqualTo(204);
@@ -190,7 +213,7 @@ class RoleAccessTests {
 
         jdbc.update("update users set role = 'ADMIN' where email = ?", email);
         assertThat(browser.send("GET", "/files").statusCode()).isEqualTo(403);
-        assertThat(browser.send("GET", "/admin/any/thing").statusCode()).isEqualTo(404);
+        assertThat(browser.send("GET", "/admin/any/thing").body()).isEqualTo(TURN_ON_2FA);   // an admin now, but no 2FA
 
         jdbc.update("update users set role = 'USER' where email = ?", email);
         assertThat(browser.send("GET", "/files").statusCode()).isEqualTo(200);
@@ -601,5 +624,76 @@ class RoleAccessTests {
         var unknown = browser.json("/auth/login", uniqueEmail(), "wrong-password");
         assertThat(wrong.statusCode()).isEqualTo(401).isEqualTo(unknown.statusCode());
         assertThat(wrong.body()).isEqualTo("{\"error\":\"Invalid credentials\"}").isEqualTo(unknown.body());
+    }
+
+    // ---------- 2FA is required for admins (R.5) ----------
+
+    @Test
+    void adminWithout2faCanOnlyManageTheOwnAccount() throws Exception {
+        var victim = uniqueEmail();
+        insertUser(victim);
+        var admin = adminWithout2fa();
+
+        for (var response : List.of(admin.send("GET", "/admin/stats"), admin.send("GET", "/admin/users"),
+                admin.send("POST", "/admin/users/" + idOf(victim) + "/lock"))) {
+            assertThat(response.statusCode()).as(response.uri().getPath()).isEqualTo(403);
+            assertThat(response.body()).isEqualTo(TURN_ON_2FA);
+        }
+        assertThat(isLocked(victim)).isFalse();
+        assertThat(admin.send("GET", "/auth/me").statusCode()).isEqualTo(200);
+        assertThat(admin.send("GET", "/files").body()).isEqualTo(FORBIDDEN);   // 2FA would not help here
+
+        turnOn2fa(admin);   // possible, so nobody is locked out of the admin area forever
+        assertThat(admin.send("GET", "/admin/stats").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void turning2faOffClosesTheAdminAreaAtOnce() throws Exception {
+        var admin = adminWithout2fa();
+        var secret = turnOn2fa(admin);
+        assertThat(admin.send("GET", "/admin/stats").statusCode()).isEqualTo(200);
+
+        var nextCode = TotpTestCodes.codeAt(secret, Instant.now().plusSeconds(30));
+        assertThat(admin.send("POST", "/auth/2fa/disable", "application/json",
+                "{\"password\":\"test-only-admin-password\",\"code\":\"" + nextCode + "\"}").statusCode()).isEqualTo(204);
+
+        assertThat(admin.send("GET", "/admin/stats").body()).isEqualTo(TURN_ON_2FA);
+    }
+
+    @Test
+    void sessionFromBefore2faWasTurnedOnGetsNoAdminRights() throws Exception {
+        var thief = adminWithout2fa();   // knows the password, logged in before the admin turned 2FA on
+        var admin = new Browser();
+        admin.json("/auth/login", "admin@jiggly.local", "test-only-admin-password");
+        var secret = turnOn2fa(admin);
+
+        assertThat(admin.send("GET", "/admin/stats").statusCode()).isEqualTo(200);
+        var refused = thief.send("GET", "/admin/stats");
+        assertThat(refused.statusCode()).isEqualTo(403);
+        assertThat(refused.body()).isEqualTo("{\"error\":\"Log in again with your two-factor code\"}");
+
+        // the normal way: password, then code
+        var phone = new Browser();
+        assertThat(phone.json("/auth/login", "admin@jiggly.local", "test-only-admin-password").body()).contains("twoFactorRequired");
+        assertThat(phone.send("GET", "/admin/stats").statusCode()).isEqualTo(401);
+        assertThat(phone.code("/auth/2fa/verify", TotpTestCodes.codeAt(secret, Instant.now().plusSeconds(30))).statusCode()).isEqualTo(200);
+        assertThat(phone.send("GET", "/admin/stats").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void userWith2faIsStillNoAdmin() throws Exception {
+        var user = user(uniqueEmail());
+        turnOn2fa(user);
+
+        assertThat(user.send("GET", "/admin/stats").body()).isEqualTo(FORBIDDEN);
+        assertThat(user.send("GET", "/files").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void theControllerNeeds2faEvenWithoutTheUrlRules() {
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new AuthenticatedUser(UUID.randomUUID().toString()), null, AuthorityUtils.createAuthorityList("ROLE_ADMIN")));
+
+        assertThatThrownBy(() -> adminController.stats()).isInstanceOf(AccessDeniedException.class);
     }
 }

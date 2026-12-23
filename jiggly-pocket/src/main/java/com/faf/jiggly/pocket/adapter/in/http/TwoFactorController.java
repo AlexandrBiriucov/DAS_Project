@@ -90,6 +90,7 @@ public class TwoFactorController {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid code"));
             }
             sessionLogin.logIn(userId, httpRequest, httpResponse);   // the pending session (and marker) is thrown away
+            sessionLogin.markTwoFactorPassed(httpRequest);
             return ResponseEntity.ok(Map.of("id", userId));
         }
     }
@@ -120,8 +121,10 @@ public class TwoFactorController {
     /** 204: 2FA is on. Wrong code or nothing pending: 400 (GlobalExceptionHandler). */
     @PostMapping("/confirm")
     public ResponseEntity<Void> confirm(@AuthenticationPrincipal AuthenticatedUser user,
-                                        @Valid @RequestBody CodeRequest request) {
+                                        @Valid @RequestBody CodeRequest request,
+                                        HttpServletRequest httpRequest) {
         twoFactorService.confirm(user.userId(), request.code());
+        sessionLogin.markTwoFactorPassed(httpRequest);
         return ResponseEntity.noContent().build();
     }
 }

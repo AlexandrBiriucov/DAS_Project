@@ -77,6 +77,8 @@ Save the password in a password manager: there is no "change password" yet. Then
 
 Check: `docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role from users where role = 'ADMIN';"`
 
+Then log in as admin and turn on 2FA (Settings) right away: until then the admin functions stay closed.
+
 ## 2. Run the automated tests
 
 ```powershell
@@ -434,7 +436,12 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 
 In the browser: log in as admin → you land on **Settings**, the menu has no "My files". Then F12 → Console:
 `(await fetch('/files')).status` → `403` (the server refuses, not only the menu), `(await fetch('/admin/users')).status`
-→ `200`. The same two lines as a normal user → `200` and `403`.
+→ `200` (with 2FA). The same two lines as a normal user → `200` and `403`.
+
+**The admin area needs 2FA** (R.5). Without it every `/admin/...` request gives 403 `Turn on two-factor authentication
+first`: log in as admin → Settings → turn on 2FA → try again. If 2FA was turned on in another browser, an older session
+gets 403 `Log in again with your two-factor code`. Phone lost: switch 2FA off in the database (command in the 2FA section,
+with the admin's email), log in and turn it on again.
 
 Statistics, as admin in the same console: `await (await fetch('/admin/stats')).json()` → for example
 `{users: 13, locked: 0, withTwoFactor: 4, files: 611}` (`users` counts all accounts, also the admin). As a normal user:

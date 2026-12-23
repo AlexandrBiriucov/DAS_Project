@@ -28,7 +28,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/admin")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasRole('ADMIN') and hasAuthority('" + CurrentRoleFilter.TWO_FACTOR + "')")
 public class AdminController {
 
     private final AdminService adminService;

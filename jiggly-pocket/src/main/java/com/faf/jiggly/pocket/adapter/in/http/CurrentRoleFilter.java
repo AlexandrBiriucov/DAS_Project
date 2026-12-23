@@ -1,17 +1,20 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.List;
 
 /**
  * Gives a logged-in user the role that is in the database right now, on every request.
@@ -27,6 +30,12 @@ import java.io.IOException;
  * SecurityConfig puts it right before the access rules are checked.
  */
 public class CurrentRoleFilter extends OncePerRequestFilter {
+
+    /** Authority of a session with 2FA. Needed for /admin, optional everywhere else. */
+    public static final String TWO_FACTOR = "TWO_FACTOR";
+
+    /** Request attribute: what the user has to do to get {@link #TWO_FACTOR}. A fixed text for the 403 answer. */
+    public static final String MISSING_TWO_FACTOR = "jiggly.missingTwoFactor";
 
     private final UserService userService;
     private final RequestMatcher publicFiles;
@@ -51,11 +60,28 @@ public class CurrentRoleFilter extends OncePerRequestFilter {
             var context = SecurityContextHolder.createEmptyContext();
             userService.findById(principal.userId()).filter(user -> !user.locked()).ifPresentOrElse(
                     user -> context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null,
-                            AuthorityUtils.createAuthorityList("ROLE_" + user.role().name()))),
+                            authoritiesOf(user, request))),
                     () -> endSession(request));
             SecurityContextHolder.setContext(context);
         }
         chain.doFilter(request, response);
+    }
+
+    /**
+     * The role, plus {@link #TWO_FACTOR} if 2FA is on AND a code was entered in this session. The second part matters:
+     * someone with a stolen password may have logged in before the admin turned 2FA on, and must not profit from it.
+     */
+    private static List<GrantedAuthority> authoritiesOf(User user, HttpServletRequest request) {
+        var role = "ROLE_" + user.role().name();
+        if (!user.twoFactor().enabled()) {
+            request.setAttribute(MISSING_TWO_FACTOR, "Turn on two-factor authentication first");
+            return AuthorityUtils.createAuthorityList(role);
+        }
+        if (!SessionLogin.twoFactorPassed(request)) {
+            request.setAttribute(MISSING_TWO_FACTOR, "Log in again with your two-factor code");
+            return AuthorityUtils.createAuthorityList(role);
+        }
+        return AuthorityUtils.createAuthorityList(role, TWO_FACTOR);
     }
 
     private static void endSession(HttpServletRequest request) {

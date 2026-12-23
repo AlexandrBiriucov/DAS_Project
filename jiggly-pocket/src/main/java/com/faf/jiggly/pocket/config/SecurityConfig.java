@@ -2,16 +2,21 @@ package com.faf.jiggly.pocket.config;
 
 import com.faf.jiggly.pocket.adapter.in.http.CurrentRoleFilter;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -48,6 +53,8 @@ public class SecurityConfig {
             "/img/*.svg",
     };
 
+    private static final RequestMatcher ADMIN_AREA = PathPatternRequestMatcher.withDefaults().matcher("/admin/**");
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    SecurityContextRepository securityContextRepository,
@@ -64,7 +71,10 @@ public class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         // separation of duties: files are for normal users only, an admin has none
                         .requestMatchers("/files", "/files/**").hasRole("USER")
-                        .requestMatchers("/admin", "/admin/**").hasRole("ADMIN")
+                        // an admin can lock everyone out, so a password alone is not enough: 2FA is required
+                        .requestMatchers("/admin", "/admin/**").access(AuthorizationManagers.allOf(
+                                AuthorityAuthorizationManager.hasRole("ADMIN"),
+                                AuthorityAuthorizationManager.hasAuthority(CurrentRoleFilter.TWO_FACTOR)))
                         .anyRequest().authenticated())   // deny by default
 
                 // the role comes from the database on every request, right before the rules above are checked
@@ -95,9 +105,17 @@ public class SecurityConfig {
                                 writeJsonError(response, HttpStatus.UNAUTHORIZED, "Not logged in"))
                         // also used when the CSRF token is missing or wrong
                         .accessDeniedHandler((request, response, e) ->
-                                writeJsonError(response, HttpStatus.FORBIDDEN, "Forbidden")));
+                                writeJsonError(response, HttpStatus.FORBIDDEN, forbiddenMessage(request))));
 
         return http.build();
+    }
+
+    /** "Forbidden", except for an admin who only lacks 2FA: they are told what to do. */
+    private static String forbiddenMessage(HttpServletRequest request) {
+        var user = SecurityContextHolder.getContext().getAuthentication();
+        var missing = request.getAttribute(CurrentRoleFilter.MISSING_TWO_FACTOR);
+        var isAdmin = user != null && AuthorityUtils.authorityListToSet(user.getAuthorities()).contains("ROLE_ADMIN");
+        return missing != null && isAdmin && ADMIN_AREA.matches(request) ? missing.toString() : "Forbidden";
     }
 
     private static RequestMatcher publicStaticFiles() {
