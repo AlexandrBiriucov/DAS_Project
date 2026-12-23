@@ -1,6 +1,8 @@
 package com.faf.jiggly.pocket;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
+import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,6 +50,9 @@ class ApiFlowTests {
 
     @Autowired
     private DocumentRepository documentRepository;
+
+    @Autowired
+    private UserRepository userRepository;
 
     /** One "user" = one HTTP client with its own cookie jar. */
     private HttpClient newClient() {
@@ -165,6 +170,19 @@ class ApiFlowTests {
         var email = uniqueEmail();
         assertThat(register(newClient(), email, PASSWORD).statusCode()).isEqualTo(201);
         assertThat(register(newClient(), email, PASSWORD).statusCode()).isEqualTo(409);
+    }
+
+    @Test
+    void nobodyCanChooseARoleWhenRegistering() throws Exception {
+        var email = uniqueEmail();
+        var response = postJson(newClient(), "/auth/register", "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD
+                + "\",\"role\":\"ADMIN\",\"locked\":true}");
+
+        // the extra fields are ignored: the request record has only email and password
+        assertThat(response.statusCode()).isEqualTo(201);
+        var user = userRepository.findByEmail(email).orElseThrow();
+        assertThat(user.role()).isEqualTo(Role.USER);
+        assertThat(user.locked()).isFalse();
     }
 
     @Test

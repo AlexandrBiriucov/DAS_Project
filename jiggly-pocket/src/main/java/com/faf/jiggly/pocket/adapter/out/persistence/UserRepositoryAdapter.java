@@ -78,7 +78,8 @@ public class UserRepositoryAdapter implements UserRepository {
                 twoFactor.encryptedSecret().orElse(null),
                 twoFactor.enabled(),
                 twoFactor.encryptedPendingSecret().orElse(null),
-                lastStepOf(twoFactor));
+                lastStepOf(twoFactor),
+                user.role(), user.locked());
     }
 
     private static Long lastStepOf(TwoFactor twoFactor) {
@@ -86,7 +87,8 @@ public class UserRepositoryAdapter implements UserRepository {
     }
 
     private static User toDomain(UserJpaEntity entity) {
-        return new User(UserId.of(entity.getId()), entity.getEmail(), entity.getPasswordHash(), twoFactorOf(entity));
+        return new User(UserId.of(entity.getId()), entity.getEmail(), entity.getPasswordHash(), twoFactorOf(entity),
+                entity.getRole(), entity.isLocked());
     }
 
     /** Nullable columns become Optionals; a user from before V2 (all nulls, enabled false) is TwoFactor.off(). */

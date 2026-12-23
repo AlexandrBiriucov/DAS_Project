@@ -144,7 +144,7 @@ Then build and start the app (keep this window open):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
-`Successfully applied 1 migration`; later starts log `Schema "public" is up to date`.
+`Successfully applied 3 migrations`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
 
 **Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
@@ -478,6 +478,18 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select version, descri
 Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
+From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (both not used by the app yet, from R.3/R.4).
+Every existing account must be a normal, unlocked user:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role, locked from users;"
+```
+
+The database refuses any other role (expected: `violates check constraint "users_role_known"`):
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'SUPERADMIN';"
+```
 
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_enabled, totp_secret is null as no_secret from users;"

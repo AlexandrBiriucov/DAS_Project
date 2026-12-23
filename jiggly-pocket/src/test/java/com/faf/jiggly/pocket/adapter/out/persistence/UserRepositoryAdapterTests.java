@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import com.faf.jiggly.pocket.TestcontainersConfiguration;
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
@@ -38,6 +39,9 @@ class UserRepositoryAdapterTests {
 
     @Autowired
     private UserRepository userRepository;   // the port: must be the Postgres adapter
+
+    @Autowired
+    private SpringDataUserRepository jpa;
 
     @Autowired
     private UserService userService;
@@ -162,7 +166,7 @@ class UserRepositoryAdapterTests {
         // placeholder values in the stored shape (Base64 of IV + ciphertext); real encryption comes in 2FA.2
         var twoFactor = new TwoFactor(Optional.of("c2VjcmV0LWNpcGhlcnRleHQ="), true,
                 Optional.of("cGVuZGluZy1jaXBoZXJ0ZXh0"), OptionalLong.of(59_000_000L));
-        var user = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, twoFactor);
+        var user = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, twoFactor, Role.USER, false);
 
         userRepository.save(user);
 
@@ -190,6 +194,43 @@ class UserRepositoryAdapterTests {
         assertThat(userRepository.acceptTimeStepIfNewer(user.id(), 101)).isTrue();    // next step
         assertThat(jdbc.queryForObject("select totp_last_step from users where id = ?", Long.class, user.id().id()))
                 .isEqualTo(101L);
+    }
+
+    // ---------- role and lock (V3__add_roles.sql) ----------
+
+    @Test
+    void registrationAlwaysCreatesANormalUnlockedUser() {
+        var user = userService.register(uniqueEmail(), "supersecret123");
+
+        var loaded = userRepository.findById(user.id()).orElseThrow();
+        assertThat(loaded.role()).isEqualTo(Role.USER);
+        assertThat(loaded.locked()).isFalse();
+    }
+
+    @Test
+    void roleAndLockAreStoredAndReadBack() {
+        var admin = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, TwoFactor.off(), Role.ADMIN, true);
+
+        userRepository.save(admin);
+
+        assertThat(userRepository.findById(admin.id())).contains(admin);
+        assertThat(jdbc.queryForObject("select role from users where id = ?", String.class, admin.id().id()))
+                .isEqualTo("ADMIN");   // stored as text, not as a number
+    }
+
+    @Test
+    void savingAnOldCopyOfTheUserNeverUndoesALock() {
+        var user = userService.register(uniqueEmail(), "supersecret123");
+        var oldCopy = jpa.findById(user.id().id()).orElseThrow();   // loaded before the lock: locked = false
+
+        jdbc.update("update users set locked = true, role = 'ADMIN' where id = ?", user.id().id());
+        oldCopy.updateTwoFactor("c2VjcmV0", true, null, 5L);
+        jpa.saveAndFlush(oldCopy);
+
+        var loaded = userRepository.findById(user.id()).orElseThrow();
+        assertThat(loaded.locked()).isTrue();
+        assertThat(loaded.role()).isEqualTo(Role.ADMIN);
+        assertThat(loaded.twoFactor().enabled()).isTrue();   // the 2FA change itself was written
     }
 
     @Test
