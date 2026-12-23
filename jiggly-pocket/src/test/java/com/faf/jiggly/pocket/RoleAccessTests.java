@@ -552,4 +552,54 @@ class RoleAccessTests {
 
         assertThat(isLocked(victim)).isFalse();
     }
+
+    // ---------- what a lock does (R.4b part 2) ----------
+
+    private static final String LOCKED = "{\"error\":\"Account locked\"}";
+
+    @Test
+    void lockedUserIsThrownOutAtOnceAndComesBackOnlyWithANewLogin() throws Exception {
+        var alice = uniqueEmail();
+        var laptop = user(alice);
+        var phone = new Browser();
+        assertThat(phone.json("/auth/login", alice, PASSWORD).statusCode()).isEqualTo(200);
+        var bob = user(uniqueEmail());
+        var fileId = idIn(laptop.upload("still here"));
+        var admin = admin();
+
+        assertThat(admin.send("POST", "/admin/users/" + idOf(alice) + "/lock").statusCode()).isEqualTo(204);
+
+        // every open session, every kind of request
+        for (var response : List.of(laptop.send("GET", "/files"), laptop.send("GET", "/files/" + fileId),
+                laptop.upload("new"), laptop.send("DELETE", "/files/" + fileId), laptop.send("POST", "/auth/2fa/setup"),
+                phone.send("GET", "/auth/me"))) {
+            assertThat(response.statusCode()).as(response.uri().getPath()).isEqualTo(401);
+            assertThat(response.body()).isEqualTo("{\"error\":\"Not logged in\"}");
+        }
+        assertThat(bob.send("GET", "/files").statusCode()).isEqualTo(200);   // nobody else
+
+        assertThat(admin.send("POST", "/admin/users/" + idOf(alice) + "/unlock").statusCode()).isEqualTo(204);
+        assertThat(laptop.send("GET", "/files").statusCode()).isEqualTo(401);   // the old session stays dead
+        assertThat(laptop.json("/auth/login", alice, PASSWORD).statusCode()).isEqualTo(200);
+        assertThat(laptop.send("GET", "/files/" + fileId).body()).isEqualTo("still here");
+    }
+
+    @Test
+    void lockedIsShownOnlyAfterTheCorrectPassword() throws Exception {
+        var alice = uniqueEmail();
+        user(alice);
+        jdbc.update("update users set locked = true where email = ?", alice);
+        var browser = new Browser();
+
+        var correct = browser.json("/auth/login", alice, PASSWORD);
+        assertThat(correct.statusCode()).isEqualTo(403);
+        assertThat(correct.body()).isEqualTo(LOCKED);
+        assertThat(browser.send("GET", "/auth/me").statusCode()).isEqualTo(401);
+
+        // a stranger can't tell a locked account from one that doesn't exist
+        var wrong = browser.json("/auth/login", alice, "wrong-password");
+        var unknown = browser.json("/auth/login", uniqueEmail(), "wrong-password");
+        assertThat(wrong.statusCode()).isEqualTo(401).isEqualTo(unknown.statusCode());
+        assertThat(wrong.body()).isEqualTo("{\"error\":\"Invalid credentials\"}").isEqualTo(unknown.body());
+    }
 }

@@ -647,6 +647,43 @@ class TwoFactorApiTests {
         assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
     }
 
+    // ---------- locked account (R.4b) ----------
+
+    @Test
+    void lockedUserGetsNoCodeStep() throws Exception {
+        var email = uniqueEmail();
+        enable2fa(loggedInClient(email));
+        jdbc.update("update users set locked = true where email = ?", email);
+
+        var response = post(newClient(), "/auth/login", credentials(email));
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Account locked\"}");   // not twoFactorRequired
+    }
+
+    @Test
+    void accountLockedBetweenPasswordAndCodeCanNotFinishTheLogin() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        var client = newClient();
+        assertThat(json(post(client, "/auth/login", credentials(email))).get("twoFactorRequired").asBoolean()).isTrue();
+        var correctCode = codeJson(TotpTestCodes.codeAt(secret, clock.instant().plusSeconds(30)));
+
+        jdbc.update("update users set locked = true where email = ?", email);
+        var refused = post(client, "/auth/2fa/verify", correctCode);
+        assertThat(refused.statusCode()).isEqualTo(403);
+        assertThat(body(refused)).isEqualTo("{\"error\":\"Account locked\"}");
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
+
+        // unlocked again: the interrupted login is gone, the password is needed once more
+        jdbc.update("update users set locked = false where email = ?", email);
+        var tooLate = post(client, "/auth/2fa/verify", correctCode);
+        assertThat(tooLate.statusCode()).isEqualTo(401);
+        assertThat(body(tooLate)).isEqualTo("{\"error\":\"Log in first\"}");
+        post(client, "/auth/login", credentials(email));
+        assertThat(post(client, "/auth/2fa/verify", correctCode).statusCode()).isEqualTo(200);   // the code wasn't used up
+    }
+
     // ---------- helpers ----------
 
     private String setupSecret(HttpClient client) throws Exception {

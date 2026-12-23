@@ -83,6 +83,11 @@ public class SessionLogin {
         return Optional.ofNullable(pending);
     }
 
+    /** Ends the code step: the next try needs the password again. */
+    public void cancelPendingTwoFactor(HttpServletRequest request) {
+        request.getSession(false).removeAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);
+    }
+
     /**
      * Counts a wrong code. At the limit the marker is removed, so the next try needs the password again.
      * Returns true if the marker was removed.

@@ -448,8 +448,8 @@ Search by a part of the email: `/admin/users?search=ali` (upper/lower case doesn
 Empty → all accounts, no match → empty list, over 254 characters or control characters (`?search=%00`) → 400. `%`, `_`
 and `' or 1=1 --` are ordinary text: they find only emails that really contain them.
 
-Lock an account, as admin (a POST needs the CSRF token). Until part 2 of R.4b this only sets `locked`: the user is
-**not** thrown out yet.
+Lock an account, as admin (a POST needs the CSRF token). Best seen with two browsers (or a second device): Alice logged
+in in one, the admin in the other.
 
 ```js
 const {id} = (await (await fetch('/admin/users?search=alice@test.com')).json()).users[0];
@@ -457,6 +457,10 @@ const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
 (await fetch(`/admin/users/${id}/lock`, {method: 'POST', headers: {'X-XSRF-TOKEN': token}})).status   // 204
 ```
 `/unlock` works the same way. An admin account → 409, an unknown id → 404, without the header → 403.
+
+Then, as Alice: the next click or reload leads to the login page. Correct password → `Account locked` (403), wrong
+password → `Invalid credentials` like for everyone. After `/unlock` she can log in again (the old session stays ended)
+and her files are still there.
 
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
@@ -539,7 +543,7 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select version, descri
 Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
-From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what; `locked` is not checked yet, from R.4).
+From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).
 Every account must be a normal, unlocked user, except the first admin:
 
 ```powershell

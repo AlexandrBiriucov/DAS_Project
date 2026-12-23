@@ -20,6 +20,9 @@ import java.io.IOException;
  * effect at once, also in sessions that are already open, and if this filter ever doesn't run, the user has
  * no role at all instead of an old one.
  *
+ * <p>A locked or deleted account is thrown out here: its session is ended and the request counts as not logged in (401).
+ * Ended, not only refused, so that an old session doesn't come back to life when the account is unlocked.
+ *
  * <p>Not a Spring bean on purpose: Spring Boot would also register it outside the security chain.
  * SecurityConfig puts it right before the access rules are checked.
  */
@@ -46,12 +49,23 @@ public class CurrentRoleFilter extends OncePerRequestFilter {
         if (session != null && session.getPrincipal() instanceof AuthenticatedUser principal) {
             // a new context for this request only; it is not written back to the session
             var context = SecurityContextHolder.createEmptyContext();
-            userService.findById(principal.userId()).ifPresent(user -> context.setAuthentication(
-                    UsernamePasswordAuthenticationToken.authenticated(principal, null,
-                            AuthorityUtils.createAuthorityList("ROLE_" + user.role().name()))));
-            // account deleted in the meantime: the context stays empty, so the answer is 401
+            userService.findById(principal.userId()).filter(user -> !user.locked()).ifPresentOrElse(
+                    user -> context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null,
+                            AuthorityUtils.createAuthorityList("ROLE_" + user.role().name()))),
+                    () -> endSession(request));
             SecurityContextHolder.setContext(context);
         }
         chain.doFilter(request, response);
+    }
+
+    private static void endSession(HttpServletRequest request) {
+        var httpSession = request.getSession(false);
+        if (httpSession != null) {
+            try {
+                httpSession.invalidate();
+            } catch (IllegalStateException e) {
+                // a parallel request of the same session was faster: it is ended already
+            }
+        }
     }
 }
