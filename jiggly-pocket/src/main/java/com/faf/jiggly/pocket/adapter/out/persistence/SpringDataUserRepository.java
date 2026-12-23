@@ -44,4 +44,13 @@ interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, UUID> {
     @Query("update UserJpaEntity u set u.totpLastStep = :step "
             + "where u.id = :id and (u.totpLastStep is null or u.totpLastStep < :step)")
     int acceptTimeStepIfNewer(@Param("id") UUID id, @Param("step") long step);
+
+    /**
+     * Changes only the lock, never the rest of the row (see UserJpaEntity.locked). The role is part of the condition,
+     * so the database itself refuses to lock an account with another role. Returns the number of changed rows: 0 or 1.
+     */
+    @Modifying
+    @Transactional
+    @Query("update UserJpaEntity u set u.locked = :locked where u.id = :id and u.role = :role")
+    int setLocked(@Param("id") UUID id, @Param("role") Role role, @Param("locked") boolean locked);
 }

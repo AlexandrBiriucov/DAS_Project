@@ -1,9 +1,13 @@
 package com.faf.jiggly.pocket.domain.usecase;
 
+import com.faf.jiggly.pocket.domain.model.Role;
+import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.model.UserPage;
 import com.faf.jiggly.pocket.domain.model.UserSummary;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.Locale;
@@ -11,6 +15,8 @@ import java.util.Locale;
 
 @Service
 public class AdminService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AdminService.class);
 
     /** Fixed on the server: a client can never ask for the whole table at once. */
     private static final int PAGE_SIZE = 20;
@@ -58,5 +64,26 @@ public class AdminService {
                 .map(user -> user.withFileCount(fileCounts.getOrDefault(user.id(), 0L)))
                 .toList();
         return new UserPage(users, found.page(), found.totalPages(), found.totalUsers());
+    }
+
+    public enum LockResult { DONE, NOT_FOUND, IS_ADMIN }
+
+    /**
+     * Locks or unlocks an account. Admin accounts are refused (also the admin's own): otherwise there might be nobody
+     * left who can unlock them. Locking a locked account is fine, the result is the same.
+     */
+    public LockResult setLocked(UserId admin, UserId target, boolean locked) {
+        var user = userRepository.findById(target);
+        if (user.isEmpty()) {
+            return LockResult.NOT_FOUND;
+        }
+        if (user.get().role() == Role.ADMIN) {
+            return LockResult.IS_ADMIN;
+        }
+        if (!userRepository.setLocked(target, locked)) {
+            return LockResult.NOT_FOUND;   // deleted since the check above
+        }
+        LOG.info("User {} {} by admin {}", target.asString(), locked ? "locked" : "unlocked", admin.asString());
+        return LockResult.DONE;
     }
 }

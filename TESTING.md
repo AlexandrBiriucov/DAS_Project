@@ -448,6 +448,16 @@ Search by a part of the email: `/admin/users?search=ali` (upper/lower case doesn
 Empty → all accounts, no match → empty list, over 254 characters or control characters (`?search=%00`) → 400. `%`, `_`
 and `' or 1=1 --` are ordinary text: they find only emails that really contain them.
 
+Lock an account, as admin (a POST needs the CSRF token). Until part 2 of R.4b this only sets `locked`: the user is
+**not** thrown out yet.
+
+```js
+const {id} = (await (await fetch('/admin/users?search=alice@test.com')).json()).users[0];
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+(await fetch(`/admin/users/${id}/lock`, {method: 'POST', headers: {'X-XSRF-TOKEN': token}})).status   // 204
+```
+`/unlock` works the same way. An admin account → 409, an unknown id → 404, without the header → 403.
+
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
 and reload "My files": she lands on Settings, without logging in again. **Change it back** with `role = 'USER'`.

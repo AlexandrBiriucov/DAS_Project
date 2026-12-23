@@ -468,4 +468,88 @@ class RoleAccessTests {
             assertThat(admin.send("GET", "/admin/users?search=" + control).statusCode()).as(control).isEqualTo(400);
         }
     }
+
+    // ---------- POST /admin/users/{id}/lock and /unlock (R.4b) ----------
+
+    private boolean isLocked(String email) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select locked from users where email = ?", Boolean.class, email));
+    }
+
+    private String idOf(String email) {
+        return jdbc.queryForObject("select id from users where email = ?", UUID.class, email).toString();
+    }
+
+    @Test
+    void adminLocksAndUnlocksExactlyOneUser() throws Exception {
+        var alice = uniqueEmail();
+        var bob = uniqueEmail();
+        insertUser(alice);
+        insertUser(bob);
+        var admin = admin();
+
+        for (int i = 0; i < 2; i++) {   // the second time changes nothing and is not an error
+            var response = admin.send("POST", "/admin/users/" + idOf(alice) + "/lock");
+            assertThat(response.statusCode()).isEqualTo(204);
+            assertThat(response.body()).isEmpty();
+            assertThat(isLocked(alice)).isTrue();
+        }
+        assertThat(isLocked(bob)).isFalse();
+
+        assertThat(admin.send("POST", "/admin/users/" + idOf(alice) + "/unlock").statusCode()).isEqualTo(204);
+        assertThat(isLocked(alice)).isFalse();
+    }
+
+    @Test
+    void adminAccountsCanNotBeLockedNotEvenTheOwn() throws Exception {
+        var other = uniqueEmail();
+        insertUser(other);
+        jdbc.update("update users set role = 'ADMIN' where email = ?", other);
+        var admin = admin();
+
+        for (var email : List.of("admin@jiggly.local", other)) {
+            for (var action : List.of("lock", "unlock")) {
+                var response = admin.send("POST", "/admin/users/" + idOf(email) + "/" + action);
+                assertThat(response.statusCode()).isEqualTo(409);
+                assertThat(response.body()).isEqualTo("{\"error\":\"Admin accounts can't be locked or unlocked\"}");
+            }
+            assertThat(isLocked(email)).isFalse();
+        }
+    }
+
+    @Test
+    void lockingAnUnknownAccountIsNotFound() throws Exception {
+        var admin = admin();
+        for (var id : List.of(UUID.randomUUID().toString(), "abc", "%27%20or%201=1")) {
+            var response = admin.send("POST", "/admin/users/" + id + "/lock");
+            assertThat(response.statusCode()).as(id).isEqualTo(404);
+            assertThat(response.body()).as(id).isEqualTo("{\"error\":\"Not found\"}");
+        }
+    }
+
+    @Test
+    void onlyAnAdminWithACsrfTokenCanLock() throws Exception {
+        var victim = uniqueEmail();
+        insertUser(victim);
+        var path = "/admin/users/" + idOf(victim) + "/lock";
+
+        assertThat(new Browser().send("POST", path).statusCode()).isEqualTo(401);
+        var asUser = user(uniqueEmail()).send("POST", path);
+        assertThat(asUser.statusCode()).isEqualTo(403);
+        assertThat(asUser.body()).isEqualTo(FORBIDDEN);
+
+        // another website could make the admin's browser send this, but without the token
+        var admin = admin();
+        var withoutToken = admin.client.send(HttpRequest.newBuilder(admin.uri(path))
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(withoutToken.statusCode()).isEqualTo(403);
+        assertThat(admin.send("GET", path).statusCode()).isEqualTo(405);   // a link can't lock anyone
+
+        // past SecurityConfig: only @PreAuthorize is left
+        var principal = new AuthenticatedUser(UUID.randomUUID().toString());
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                principal, null, AuthorityUtils.createAuthorityList("ROLE_USER")));
+        assertThatThrownBy(() -> adminController.lock(principal, idOf(victim))).isInstanceOf(AccessDeniedException.class);
+
+        assertThat(isLocked(victim)).isFalse();
+    }
 }

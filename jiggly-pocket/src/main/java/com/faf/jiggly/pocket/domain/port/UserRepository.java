@@ -47,4 +47,10 @@ public interface UserRepository {
      * {@code page} counts from 0. The file counts are not filled in (0).
      */
     UserPage findPage(String search, int page, int size);
+
+    /**
+     * Locks or unlocks a normal user (role USER). Changes nothing else and never touches an admin account.
+     * Returns false if there is no such normal user.
+     */
+    boolean setLocked(UserId id, boolean locked);
 }

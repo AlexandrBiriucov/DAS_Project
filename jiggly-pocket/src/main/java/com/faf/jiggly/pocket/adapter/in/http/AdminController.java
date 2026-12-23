@@ -8,13 +8,21 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.model.UserPage;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
 
 
 
@@ -53,5 +61,34 @@ public class AdminController {
                           @Max(value = 1_000_000, message = "Page is too large")
                           int page) {
         return adminService.users(search, page);
+    }
+
+    @PostMapping("/users/{id}/lock")
+    public ResponseEntity<?> lock(@AuthenticationPrincipal AuthenticatedUser admin, @PathVariable String id) {
+        return setLocked(admin, id, true);
+    }
+
+    @PostMapping("/users/{id}/unlock")
+    public ResponseEntity<?> unlock(@AuthenticationPrincipal AuthenticatedUser admin, @PathVariable String id) {
+        return setLocked(admin, id, false);
+    }
+
+    /** 204 when done, 404 for an unknown or invalid id, 409 for an admin account. */
+    private ResponseEntity<?> setLocked(AuthenticatedUser admin, String id, boolean locked) {
+        UserId target;
+        try {
+            target = UserId.fromString(id);
+        } catch (IllegalArgumentException e) {
+            return error(HttpStatus.NOT_FOUND, "Not found");
+        }
+        return switch (adminService.setLocked(admin.userId(), target, locked)) {
+            case DONE -> ResponseEntity.noContent().build();
+            case NOT_FOUND -> error(HttpStatus.NOT_FOUND, "Not found");
+            case IS_ADMIN -> error(HttpStatus.CONFLICT, "Admin accounts can't be locked or unlocked");
+        };
+    }
+
+    private static ResponseEntity<Map<String, String>> error(HttpStatus status, String message) {
+        return ResponseEntity.status(status).body(Map.of("error", message));
     }
 }

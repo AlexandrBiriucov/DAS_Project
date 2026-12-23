@@ -104,6 +104,11 @@ class UserRepositoryAdapterTests {
             }
 
             @Override
+            public boolean setLocked(UserId id, boolean locked) {
+                return userRepository.setLocked(id, locked);
+            }
+
+            @Override
             public long countLocked() {
                 
                 return userRepository.countLocked();
@@ -247,6 +252,25 @@ class UserRepositoryAdapterTests {
         assertThat(userRepository.existsByRole(Role.ADMIN)).isTrue();
         assertThat(jdbc.queryForObject("select role from users where id = ?", String.class, admin.id().id()))
                 .isEqualTo("ADMIN");   // stored as text, not as a number
+    }
+
+    @Test
+    void lockChangesOnlyTheLockAndNeverAnAdmin() {
+        var twoFactor = new TwoFactor(Optional.of("c2VjcmV0"), true, Optional.empty(), OptionalLong.of(5L));
+        var user = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, twoFactor, Role.USER, false);
+        var admin = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, TwoFactor.off(), Role.ADMIN, false);
+        userRepository.save(user);
+        userRepository.save(admin);
+
+        assertThat(userRepository.setLocked(user.id(), true)).isTrue();
+        assertThat(userRepository.findById(user.id()))
+                .contains(new User(user.id(), user.email(), HASH, twoFactor, Role.USER, true));
+        assertThat(userRepository.setLocked(user.id(), false)).isTrue();
+        assertThat(userRepository.findById(user.id())).contains(user);
+
+        assertThat(userRepository.setLocked(admin.id(), true)).isFalse();   // refused by the query itself
+        assertThat(userRepository.findById(admin.id())).contains(admin);
+        assertThat(userRepository.setLocked(UserId.of(UUID.randomUUID()), true)).isFalse();
     }
 
     @Test

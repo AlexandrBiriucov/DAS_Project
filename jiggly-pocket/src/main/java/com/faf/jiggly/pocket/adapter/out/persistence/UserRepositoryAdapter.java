@@ -113,6 +113,11 @@ public class UserRepositoryAdapter implements UserRepository {
         return new UserPage(users, page, result.getTotalPages(), result.getTotalElements());
     }
 
+    @Override
+    public boolean setLocked(UserId id, boolean locked) {
+        return jpa.setLocked(id.id(), Role.USER, locked) == 1;
+    }
+
     private static UserJpaEntity toEntity(User user) {
         var twoFactor = user.twoFactor();
         return UserJpaEntity.newUser(user.id().id(), user.email(), user.passwordHash(),

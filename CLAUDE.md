@@ -120,7 +120,7 @@ The repo is public, so CodeQL and the Security tab are free. Proposed steps, the
 
 Rules for every workflow: `permissions: contents: read` (more only for the job that needs it), actions pinned to a full commit hash with the version as a comment, `persist-credentials: false` on checkout, a timeout, never a secret in the file.
 
-## Phase Roles (roles + admin) — R.1–R.3 DONE, R.4a: stats and user list, file counts and search done, next R.4b, branch `feature/roles`
+## Phase Roles (roles + admin) — R.1–R.3 DONE, R.4a: stats and user list, file counts and search done, R.4b part 1 (lock/unlock in the database) done, next part 2, branch `feature/roles`
 Decided with the user (2026-12-23):
 - Two roles, one per user: USER (own files) and ADMIN (manages accounts). **Separation of duties: an admin has no files** (all `/files` endpoints refuse admins) and never sees other people's files, not even names or descriptions, only counts. Whoever wants both uses two accounts.
 - The first admin comes from the server configuration (`.env`: email + first password), created at startup only if there is no admin yet. Never by registering a certain email: emails are not verified, so an attacker could register it first. If the email already belongs to a normal account: don't promote it, log an error. Admins can't make other admins.
@@ -133,7 +133,8 @@ Steps:
 - R.2 — DONE: `FirstAdminService` (domain) + `FirstAdminConfig` (runs it at startup, before the port opens). Admin exists → values ignored; nothing set → no admin; only one value, bad email (plain addresses only) or password under 16 characters / over 72 bytes → the app doesn't start; email already registered → never promoted, error in the log. The messages never contain the email or password. Until R.3 the admin is still treated like a normal user. No "change password" exists yet, so the admin keeps the first password (suggested as a feature soon after the roles). Tests: `FirstAdminServiceTests`, `FirstAdminStartupTests`; all cases also tried with the real jar.
 - R.3 — DONE: access rules as in "Security rules" (Roles), `/auth/me` returns `role`, `AccessDeniedException` → 403 in `GlobalExceptionHandler` (would have been a 500). Frontend: `PAGES` in `sidebar.js` has an optional `role`, admins go from `files.html` to Settings until R.6. R.4 adds the lock check to `CurrentRoleFilter`. Tests: `RoleAccessTests` (also passes with the `/files` rule removed from `SecurityConfig`: the second layer holds alone).
 - R.4a — read only. `GET /admin/stats` DONE (written by the user): `AdminController` → `AdminService.stats()` → counts in both repository ports; `users` counts all accounts incl. admins. Tests in `RoleAccessTests` (`stats...`). `GET /admin/users?page=0` DONE (mostly written by the user): pages of 20 (`AdminService.PAGE_SIZE`, never chosen by the client), sorted by email, record `UserSummary` holds only harmless fields; wrong parameter type → 400 (`MethodArgumentTypeMismatchException` in `GlobalExceptionHandler`). `fileCount` DONE: `DocumentRepository.countByOwners`, one grouped query per page, put together in `AdminService` (test counts the queries: 3 per page, no N+1). `?search=` DONE (written by the user): part of the email, trimmed and lower-cased in `AdminService`, derived query `findByEmailContaining` (bound parameter, Spring Data escapes `%` and `_`); empty → all, no match → empty list, over 254 or control characters → 400.
-- R.4b — lock/unlock (`POST /admin/users/{id}/lock` and `/unlock`), takes effect at once.
+- R.4b part 1 — DONE: `POST /admin/users/{id}/lock` and `/unlock`; `AdminService.setLocked` → `UserRepository.setLocked`, one UPDATE of only `locked` with `role = USER` in the condition (the database refuses admins too); logged with ids only. **A locked user is not stopped yet.**
+- R.4b part 2 — next: `CurrentRoleFilter` treats a locked user as not logged in (open sessions end at once), login and `/auth/2fa/verify` refuse a locked account ("Account locked" only after the correct password).
 - R.5 — 2FA required for admins.
 - R.6 — admin page.
 - R.7 — Postman folder for the admin (login, stats, list, lock; the 403 demo as Alice exists already), `TESTING.md`, API contract, threat model note.
@@ -232,6 +233,7 @@ Auth:
 Admin (logged in as ADMIN; a normal user gets 403 `{"error":"Forbidden"}`):
 - `GET /admin/stats` → 200 `{"users","locked","withTwoFactor","files"}` (numbers only; `users` counts all accounts).
 - `GET /admin/users?search=&page=0` (both optional; `search` = part of the email, URL-encoded) → 200 `{"users":[{"id","email","role","locked","twoFactorEnabled","createdAt","fileCount"}],"page","totalPages","totalUsers"}`, 20 per page, sorted by email, empty list after the last page; 400 for a negative, too large (over 1,000,000) or non-numeric page, a search text over 254 characters or with control characters.
+- `POST /admin/users/{id}/lock`, `POST /admin/users/{id}/unlock` (no body) → 204, also if already locked/unlocked; 404 `{"error":"Not found"}`; 409 `{"error":"Admin accounts can't be locked or unlocked"}`.
 
 Files (logged in as USER; an admin gets 403 `{"error":"Forbidden"}`):
 - `GET /files` → 200 `[{"id","title","description","createdAt"}]`, newest first; `description` may be `null`.
