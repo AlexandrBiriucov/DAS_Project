@@ -26,12 +26,12 @@ change should keep (or add) the tests that prove it.
 - Run tests: `mvn -pl jiggly-pocket -am test` (Windows: `.\mvnw.cmd -pl jiggly-pocket -am test`)
 - How to run and test by hand (local `java -jar` + compose Postgres, or full `docker compose up --build`): see `TESTING.md`
 - Postman: the collection `postman/Jiggly.postman_collection.json` (variables `base`, `xsrf`, `fileId`, and for the 2FA folder `carolEmail`, `totpCode` (typed by hand from an authenticator app), `totpSecret`, `wrongCount`; a collection script copies the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, every non-GET request sends `X-XSRF-TOKEN: {{xsrf}}`). When an endpoint is added or changed, add or update its request there too, including a "Demo: ..." request for each security check (expected status in the name, a `pm.test` on the status code). Used for presentations and to feed requests through OWASP ZAP.
-- Secrets in `.env` (never committed; template `.env.example`): `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
+- Secrets in `.env` (never committed; template `.env.example`): `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; optional `JIGGLY_ADMIN_EMAIL`, `JIGGLY_ADMIN_PASSWORD` (only until the first admin exists)
 
 ## Structure (hexagonal / ports and adapters) — keep it this way
 `jiggly-pocket/src/main/java/com/faf/jiggly/pocket/`
 - `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `SessionLogin` (the only place that starts a session: full login or pending-2FA marker, both with a new session id and CSRF token), `PendingTwoFactorLogin` (session marker: user id, attempt counter, expiry), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
-- `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt), `ClockConfig` (`Clock` bean: the only source of "now" for TOTP)
+- `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt), `ClockConfig` (`Clock` bean: the only source of "now" for TOTP), `FirstAdminConfig` (runs `FirstAdminService` at every start)
 - `domain/model` — records (`User` incl. `TwoFactor`, `Role` and `locked`, `UserId`, `Role` (USER, ADMIN), `TwoFactor` (encrypted secrets only), `Document`, `DocumentDraft`, `DocumentSummary`)
 - `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file), `TotpService` (RFC 6238: secret, otpauth URL, verify ±1 step in constant time) with the package-private `Base32` codec, `TwoFactorService` (setup/confirm; encrypts secrets with `EncryptionService` before the repository)
 - `domain/port` — interfaces the domain depends on (`UserRepository`, `DocumentRepository`, `FileStorage`). The domain knows nothing about JPA or Postgres.
@@ -61,7 +61,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 - Schema: Flyway owns it (`ddl-auto: validate`, Hibernate never changes tables). Never edit a migration that has been applied; add `V2__...`, `V3__...` instead. Constraints (unique email, FK `documents.user_id → users.id` on delete cascade) are the safety net behind the Java checks.
 - No personal data in logs: SQL logging off (`org.hibernate.SQL`, bound parameters), Postgres error details off (`logServerErrorDetail: false`), log ids only. Values from the request (method, path) go into the log only through `GlobalExceptionHandler.oneLine` (no line breaks, no log injection).
 - Postgres published only on loopback (`127.0.0.1:5432`): local `java -jar` can connect, other machines can't. The app container reaches it by service name `postgres`.
-- Containers get only the variables they need, listed one by one in `compose.yaml` (no `env_file`): the app gets `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `JIGGLY_DB_URL`, `JIGGLY_STORAGE_DIR`; Postgres never gets the encryption key.
+- Containers get only the variables they need, listed one by one in `compose.yaml` (no `env_file`): the app gets `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `JIGGLY_DB_URL`, `JIGGLY_STORAGE_DIR`, and optionally `JIGGLY_ADMIN_EMAIL`, `JIGGLY_ADMIN_PASSWORD`; Postgres never gets the encryption key.
 - The app container runs as the non-root user `spring`; the uploads volume (`/data/uploads`) is owned by `spring` with mode 700.
 - 2FA (TOTP, RFC 6238), optional per user; users without 2FA log in exactly as before:
   - Codes: SHA-1, 6 digits, 30-second steps, ±1 step of drift, constant-time comparison, only the time from the `Clock` bean. Input: exactly 6 ASCII digits (`@Pattern [0-9]{6}`), anything else → 400.
@@ -119,7 +119,7 @@ The repo is public, so CodeQL and the Security tab are free. Proposed steps, the
 
 Rules for every workflow: `permissions: contents: read` (more only for the job that needs it), actions pinned to a full commit hash with the version as a comment, `persist-credentials: false` on checkout, a timeout, never a secret in the file.
 
-## Phase Roles (roles + admin) — R.1 DONE, next R.2, branch `feature/roles`
+## Phase Roles (roles + admin) — R.1 and R.2 DONE, next R.3, branch `feature/roles`
 Decided with the user (2026-12-23):
 - Two roles, one per user: USER (own files) and ADMIN (manages accounts). **Separation of duties: an admin has no files** (all `/files` endpoints refuse admins) and never sees other people's files, not even names or descriptions, only counts. Whoever wants both uses two accounts.
 - The first admin comes from the server configuration (`.env`: email + first password), created at startup only if there is no admin yet. Never by registering a certain email: emails are not verified, so an attacker could register it first. If the email already belongs to a normal account: don't promote it, log an error. Admins can't make other admins.
@@ -129,7 +129,7 @@ Decided with the user (2026-12-23):
 
 Steps:
 - R.1 — DONE: `V3__add_roles.sql` (`role varchar(20) not null default 'USER'` + check `users_role_known`, `locked boolean not null default false`), enum `Role`, `User.role`/`User.locked`. Nothing checks them yet: the app behaves as before. `role` and `locked` are `updatable = false` in `UserJpaEntity`: saving an entity writes the whole row, so an old copy (e.g. during a 2FA change) would undo a lock. **Change them only with their own UPDATE statement (R.4)**, never through `save`. Tests: `RolesMigrationTests` (real upgrade V2 → V3 with an existing user), `savingAnOldCopyOfTheUserNeverUndoesALock` (fails without `updatable = false`), `nobodyCanChooseARoleWhenRegistering`, `databaseRejectsUnknownRole`.
-- R.2 — first admin from the configuration.
+- R.2 — DONE: `FirstAdminService` (domain) + `FirstAdminConfig` (runs it at startup, before the port opens). Admin exists → values ignored; nothing set → no admin; only one value, bad email (plain addresses only) or password under 16 characters / over 72 bytes → the app doesn't start; email already registered → never promoted, error in the log. The messages never contain the email or password. Until R.3 the admin is still treated like a normal user. No "change password" exists yet, so the admin keeps the first password (suggested as a feature soon after the roles). Tests: `FirstAdminServiceTests`, `FirstAdminStartupTests`; all cases also tried with the real jar.
 - R.3 — access rules: `/files` only for USER, `/admin/**` only for ADMIN, `/auth/me` returns the role.
 - R.4 — admin API: list users, statistics, lock/unlock, lock takes effect at once.
 - R.5 — 2FA required for admins.

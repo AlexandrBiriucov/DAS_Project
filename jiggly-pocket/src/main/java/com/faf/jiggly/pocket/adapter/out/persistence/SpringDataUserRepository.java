@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -18,6 +19,8 @@ import java.util.UUID;
 interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, UUID> {
 
     Optional<UserJpaEntity> findByEmail(String email);
+
+    boolean existsByRole(Role role);
 
     /**
      * Replay protection in one atomic statement: stores the time step only if it is newer than the last accepted

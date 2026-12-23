@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.domain.port;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
@@ -14,6 +15,8 @@ public interface UserRepository {
     Optional<User> findByEmail(String email);
 
     Optional<User> findById(UserId id);
+
+    boolean existsByRole(Role role);
 
     /** Replaces the user's 2FA state (secrets already encrypted). Only these columns change. */
     void updateTwoFactor(UserId id, TwoFactor twoFactor);

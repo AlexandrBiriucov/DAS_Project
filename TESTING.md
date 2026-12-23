@@ -26,7 +26,7 @@ docker version     # must show a "Server" part: Docker Desktop is running
 ## 1. One-time setup on a new machine: the `.env` file
 
 `.env` holds the secrets. It is in `.gitignore`, so it is never committed: everyone creates their own.
-It needs **all 4 values**:
+It needs **these 4 values** (the first admin is optional, see below):
 
 | Variable | Value |
 |---|---|
@@ -53,6 +53,29 @@ Good to know:
   later breaks the login (see Troubleshooting).
 - Never lose or change `JIGGLY_ENCRYPTION_KEY` once files are uploaded: files encrypted with the old key
   can't be decrypted any more.
+
+### The first admin (optional)
+
+Two more lines in `.env` (generate the password, at least 16 characters):
+
+```powershell
+$b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+```
+JIGGLY_ADMIN_EMAIL=admin@jiggly.local
+JIGGLY_ADMIN_PASSWORD=<the generated password>
+```
+Save the password in a password manager: there is no "change password" yet. Then start the app and look at the log:
+
+| Situation | Log |
+|---|---|
+| no admin yet, both values set | `First admin created. ...` → now remove `JIGGLY_ADMIN_PASSWORD` from `.env` |
+| there is an admin already | the values are ignored (a warning if the password is still in `.env`) |
+| nothing set | `There is no admin ...`, the app runs normally |
+| only one value set, bad email or password shorter than 16 characters | the app **doesn't start**: `Set both ...` / `JIGGLY_ADMIN_PASSWORD must have ...` |
+| the email belongs to an existing account | `No admin created: ...`, that account stays a normal user. Use another email |
+
+Check: `docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role from users where role = 'ADMIN';"`
 
 ## 2. Run the automated tests
 
@@ -478,8 +501,8 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select version, descri
 Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
-From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (both not used by the app yet, from R.3/R.4).
-Every existing account must be a normal, unlocked user:
+From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (both not checked by the app yet, from R.3/R.4).
+Every account must be a normal, unlocked user, except the first admin:
 
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role, locked from users;"

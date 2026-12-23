@@ -112,6 +112,11 @@ class UserRepositoryAdapterTests {
             }
 
             @Override
+            public boolean existsByRole(Role role) {
+                return userRepository.existsByRole(role);
+            }
+
+            @Override
             public void updateTwoFactor(UserId id, TwoFactor twoFactor) {
                 userRepository.updateTwoFactor(id, twoFactor);
             }
@@ -214,6 +219,7 @@ class UserRepositoryAdapterTests {
         userRepository.save(admin);
 
         assertThat(userRepository.findById(admin.id())).contains(admin);
+        assertThat(userRepository.existsByRole(Role.ADMIN)).isTrue();
         assertThat(jdbc.queryForObject("select role from users where id = ?", String.class, admin.id().id()))
                 .isEqualTo("ADMIN");   // stored as text, not as a number
     }

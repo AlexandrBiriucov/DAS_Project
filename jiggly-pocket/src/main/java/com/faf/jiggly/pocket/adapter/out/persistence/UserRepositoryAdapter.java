@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
@@ -52,6 +53,11 @@ public class UserRepositoryAdapter implements UserRepository {
     @Override
     public Optional<User> findById(UserId id) {
         return jpa.findById(id.id()).map(UserRepositoryAdapter::toDomain);
+    }
+
+    @Override
+    public boolean existsByRole(Role role) {
+        return jpa.existsByRole(role);
     }
 
     /** Loads the row, changes the 2FA columns, writes it back (an UPDATE: a loaded entity is never "new"). */
