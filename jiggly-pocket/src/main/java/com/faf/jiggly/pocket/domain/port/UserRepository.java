@@ -4,6 +4,7 @@ import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
+import com.faf.jiggly.pocket.domain.model.UserPage;
 
 import java.util.Optional;
 
@@ -41,5 +42,6 @@ public interface UserRepository {
     //calculate locked users
     long countLocked();
 
-
+    /** One page of all accounts, sorted by email; {@code page} counts from 0. */
+    UserPage findPage(int page, int size);
 }

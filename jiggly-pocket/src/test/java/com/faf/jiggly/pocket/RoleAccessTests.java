@@ -16,12 +16,15 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import tools.jackson.databind.ObjectMapper;
+
 import java.net.CookieManager;
 import java.net.HttpCookie;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -43,6 +46,7 @@ class RoleAccessTests {
 
     private static final String PASSWORD = "supersecret123";
     private static final String FORBIDDEN = "{\"error\":\"Forbidden\"}";
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Value("${local.server.port}")
     private int port;
@@ -260,5 +264,86 @@ class RoleAccessTests {
                 principal, null, AuthorityUtils.createAuthorityList("ROLE_USER")));
 
         assertThatThrownBy(() -> adminController.stats()).isInstanceOf(AccessDeniedException.class);
+    }
+
+    // ---------- GET /admin/users (R.4a) ----------
+
+    @Test
+    void userListIsOnlyForAdmins() throws Exception {
+        assertThat(new Browser().send("GET", "/admin/users").statusCode()).isEqualTo(401);
+        var asUser = user(uniqueEmail()).send("GET", "/admin/users");
+        assertThat(asUser.statusCode()).isEqualTo(403);
+        assertThat(asUser.body()).isEqualTo(FORBIDDEN);
+
+        // past SecurityConfig: only @PreAuthorize is left
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new AuthenticatedUser(UUID.randomUUID().toString()), null, AuthorityUtils.createAuthorityList("ROLE_USER")));
+        assertThatThrownBy(() -> adminController.users(0)).isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void userListShowsOnlyHarmlessFields() throws Exception {
+        var email = "000-" + uniqueEmail();   // sorted first, so it is on page 0
+        user(email);
+        jdbc.update("update users set locked = true, totp_enabled = true, totp_secret = 'the-secret' where email = ?", email);
+        var hash = jdbc.queryForObject("select password_hash from users where email = ?", String.class, email);
+
+        var response = admin().send("GET", "/admin/users");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).doesNotContain(hash, "the-secret");
+        var row = JSON.readTree(response.body()).get("users").valueStream()
+                .filter(user -> user.get("email").asString().equals(email)).findFirst().orElseThrow();
+        assertThat(row.propertyNames()).containsExactlyInAnyOrder(
+                "id", "email", "role", "locked", "twoFactorEnabled", "createdAt");
+        assertThat(row.get("role").asString()).isEqualTo("USER");
+        assertThat(row.get("locked").asBoolean()).isTrue();
+        assertThat(row.get("twoFactorEnabled").asBoolean()).isTrue();
+    }
+
+    @Test
+    void pagesShowEveryAccountExactlyOnce() throws Exception {
+        for (int i = 0; i < 21; i++) {   // more than one page of 20
+            jdbc.update("insert into users (id, email, password_hash) values (?, ?, 'x')", UUID.randomUUID(), uniqueEmail());
+        }
+        var admin = admin();
+        var first = JSON.readTree(admin.send("GET", "/admin/users").body());
+        assertThat(first.get("users").size()).isEqualTo(20);
+
+        var emails = new ArrayList<String>();
+        for (int page = 0; page < first.get("totalPages").asInt(); page++) {
+            JSON.readTree(admin.send("GET", "/admin/users?page=" + page).body()).get("users")
+                    .forEach(user -> emails.add(user.get("email").asString()));
+        }
+        assertThat(emails).hasSize(first.get("totalUsers").asInt()).doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf(jdbc.queryForList("select email from users", String.class));
+    }
+
+    @Test
+    void badPageIsAClientErrorAndTheSizeCanNotBeChosen() throws Exception {
+        var admin = admin();
+
+        var negative = admin.send("GET", "/admin/users?page=-1");
+        assertThat(negative.statusCode()).isEqualTo(400);
+        assertThat(negative.body()).isEqualTo("{\"error\":\"Page must not be negative\"}");
+        for (var page : List.of("abc", "1.5", "99999999999")) {
+            var response = admin.send("GET", "/admin/users?page=" + page);
+            assertThat(response.statusCode()).as(page).isEqualTo(400);
+            assertThat(response.body()).as(page).isEqualTo("{\"error\":\"Bad request\"}");
+        }
+
+        var tooLarge = admin.send("GET", "/admin/users?page=" + Integer.MAX_VALUE);   // used to be a 500
+        assertThat(tooLarge.statusCode()).isEqualTo(400);
+        assertThat(tooLarge.body()).isEqualTo("{\"error\":\"Page is too large\"}");
+
+        var farAway = admin.send("GET", "/admin/users?page=1000000");
+        assertThat(farAway.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(farAway.body()).get("users").size()).isZero();
+
+        for (int i = 0; i < 21; i++) {
+            jdbc.update("insert into users (id, email, password_hash) values (?, ?, 'x')", UUID.randomUUID(), uniqueEmail());
+        }
+        var tooMuch = admin.send("GET", "/admin/users?size=1000");
+        assertThat(JSON.readTree(tooMuch.body()).get("users").size()).isEqualTo(20);   // "size" is ignored
     }
 }

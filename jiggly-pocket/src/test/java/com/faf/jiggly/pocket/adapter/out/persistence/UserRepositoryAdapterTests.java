@@ -5,6 +5,7 @@ import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
+import com.faf.jiggly.pocket.domain.model.UserPage;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import org.junit.jupiter.api.Test;
@@ -96,6 +97,11 @@ class UserRepositoryAdapterTests {
         // Simulates two requests that both passed the "email exists?" check before either saved:
         // the pre-check always says "not there", so only the database constraint can catch the duplicate.
         var racingRepository = new UserRepository() {
+
+            @Override
+            public UserPage findPage(int page, int size) {
+                return userRepository.findPage(page, size);
+            }
 
             @Override
             public long countLocked() {

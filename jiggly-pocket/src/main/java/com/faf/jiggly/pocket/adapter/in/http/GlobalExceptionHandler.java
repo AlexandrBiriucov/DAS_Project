@@ -17,6 +17,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
@@ -157,6 +158,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<Map<String, String>> accessDenied(AccessDeniedException e, HttpServletRequest request) {
         return clientError(HttpStatus.FORBIDDEN, "Forbidden", e, request);
+    }
+
+    /** A parameter of the wrong type, e.g. ?page=abc. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, String>> wrongType(MethodArgumentTypeMismatchException e, HttpServletRequest request) {
+        return clientError(HttpStatus.BAD_REQUEST, "Bad request", e, request);
     }
 
     /** Everything else. Spring's own web exceptions (404, 405, 415, ...) keep their status. */

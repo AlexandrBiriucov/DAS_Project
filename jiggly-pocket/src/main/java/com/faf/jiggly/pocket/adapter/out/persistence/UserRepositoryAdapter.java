@@ -4,9 +4,13 @@ import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
+import com.faf.jiggly.pocket.domain.model.UserPage;
+import com.faf.jiggly.pocket.domain.model.UserSummary;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -96,6 +100,15 @@ public class UserRepositoryAdapter implements UserRepository {
         return locked;
     }
 
+    /** Sorted by email (unique), so no user appears on two pages or on none. */
+    @Override
+    public UserPage findPage(int page, int size) {
+        var result = jpa.findAll(PageRequest.of(page, size, Sort.by("email")));
+        var users = result.getContent().stream()
+                .map(UserRepositoryAdapter::toSummary)
+                .toList();
+        return new UserPage(users, page, result.getTotalPages(), result.getTotalElements());
+    }
 
     private static UserJpaEntity toEntity(User user) {
         var twoFactor = user.twoFactor();
@@ -105,6 +118,11 @@ public class UserRepositoryAdapter implements UserRepository {
                 twoFactor.encryptedPendingSecret().orElse(null),
                 lastStepOf(twoFactor),
                 user.role(), user.locked());
+    }
+
+    private static UserSummary toSummary(UserJpaEntity entity) {
+        return new UserSummary(entity.getId(), entity.getEmail(), entity.getRole(),
+                entity.isLocked(), entity.isTotpEnabled(), entity.getCreatedAt());
     }
 
     private static Long lastStepOf(TwoFactor twoFactor) {
