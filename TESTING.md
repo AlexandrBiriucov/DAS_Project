@@ -441,8 +441,8 @@ Statistics, as admin in the same console: `await (await fetch('/admin/stats')).j
 `{error: 'Forbidden'}`.
 
 User list, as admin: `await (await fetch('/admin/users')).json()` → 20 accounts per page, sorted by email; the next page
-with `?page=1`. Each has only `id, email, role, locked, twoFactorEnabled, createdAt` (never a password hash or a 2FA
-secret). `?page=-1`, `?page=abc` and `?page=2147483647` → 400, `?size=1000` is ignored.
+with `?page=1`. Each has only `id, email, role, locked, twoFactorEnabled, createdAt, fileCount` (never a password hash, a 2FA
+secret or a file name). `?page=-1`, `?page=abc` and `?page=2147483647` → 400, `?size=1000` is ignored.
 
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`

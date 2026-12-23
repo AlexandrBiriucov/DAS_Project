@@ -122,7 +122,8 @@ public class UserRepositoryAdapter implements UserRepository {
 
     private static UserSummary toSummary(UserJpaEntity entity) {
         return new UserSummary(entity.getId(), entity.getEmail(), entity.getRole(),
-                entity.isLocked(), entity.isTotpEnabled(), entity.getCreatedAt());
+                entity.isLocked(), entity.isTotpEnabled(), entity.getCreatedAt(),
+                0);   // files are in another table: AdminService fills in the number
     }
 
     private static Long lastStepOf(TwoFactor twoFactor) {

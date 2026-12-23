@@ -42,6 +42,6 @@ public interface UserRepository {
     //calculate locked users
     long countLocked();
 
-    /** One page of all accounts, sorted by email; {@code page} counts from 0. */
+    /** One page of all accounts, sorted by email; {@code page} counts from 0. The file counts are not filled in (0). */
     UserPage findPage(int page, int size);
 }

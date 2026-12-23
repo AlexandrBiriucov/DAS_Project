@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.domain.usecase;
 
 import com.faf.jiggly.pocket.domain.model.UserPage;
+import com.faf.jiggly.pocket.domain.model.UserSummary;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.springframework.stereotype.Service;
@@ -43,6 +44,12 @@ public class AdminService {
     }
 
     public UserPage users(int page){
-        return userRepository.findPage(page, PAGE_SIZE);
+        var found = userRepository.findPage(page, PAGE_SIZE);
+        // one query for the files of all users on this page, not one per user
+        var fileCounts = documentRepository.countByOwners(found.users().stream().map(UserSummary::id).toList());
+        var users = found.users().stream()
+                .map(user -> user.withFileCount(fileCounts.getOrDefault(user.id(), 0L)))
+                .toList();
+        return new UserPage(users, found.page(), found.totalPages(), found.totalUsers());
     }
 }

@@ -5,6 +5,7 @@ import com.faf.jiggly.pocket.domain.model.DocumentSummary;
 import com.faf.jiggly.pocket.domain.model.UserId;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.Optional;
 
@@ -20,6 +21,9 @@ public interface DocumentRepository {
 
         
     long numberOfFiles();
+
+    /** Number of files of each of these users, in one query. Users without files are missing in the map. */
+    Map<UUID, Long> countByOwners(List<UUID> userIds);
 }
 
 

@@ -4,6 +4,8 @@ import com.faf.jiggly.pocket.adapter.in.http.AdminController;
 import com.faf.jiggly.pocket.adapter.in.http.AuthenticatedUser;
 import com.faf.jiggly.pocket.adapter.in.http.FileController;
 import com.faf.jiggly.pocket.domain.usecase.AdminService;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +27,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 
@@ -62,6 +65,9 @@ class RoleAccessTests {
 
     @Autowired
     private AdminService adminService;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
 
     /** One browser: its own cookies. */
     private class Browser {
@@ -295,10 +301,47 @@ class RoleAccessTests {
         var row = JSON.readTree(response.body()).get("users").valueStream()
                 .filter(user -> user.get("email").asString().equals(email)).findFirst().orElseThrow();
         assertThat(row.propertyNames()).containsExactlyInAnyOrder(
-                "id", "email", "role", "locked", "twoFactorEnabled", "createdAt");
+                "id", "email", "role", "locked", "twoFactorEnabled", "createdAt", "fileCount");
         assertThat(row.get("role").asString()).isEqualTo("USER");
         assertThat(row.get("locked").asBoolean()).isTrue();
         assertThat(row.get("twoFactorEnabled").asBoolean()).isTrue();
+    }
+
+    @Test
+    void userListCountsEachUsersOwnFiles() throws Exception {
+        var alice = "001-a-" + uniqueEmail();   // sorted first, so all three are on page 0
+        var bob = "001-b-" + uniqueEmail();
+        var carol = "001-c-" + uniqueEmail();
+        var aliceBrowser = user(alice);
+        var bobBrowser = user(bob);
+        user(carol);
+        for (int i = 0; i < 3; i++) {
+            assertThat(aliceBrowser.upload("secret plans").statusCode()).isEqualTo(201);
+        }
+        assertThat(bobBrowser.upload("one file").statusCode()).isEqualTo(201);
+
+        var body = admin().send("GET", "/admin/users").body();
+
+        var counts = new HashMap<String, Integer>();
+        JSON.readTree(body).get("users").forEach(user -> counts.put(user.get("email").asString(), user.get("fileCount").asInt()));
+        assertThat(counts).containsEntry(alice, 3).containsEntry(bob, 1).containsEntry(carol, 0);
+        assertThat(body).doesNotContain("note.txt");   // how many, never which
+    }
+
+    @Test
+    void userListNeedsThreeQueriesNotOnePerUser() {
+        for (int i = 0; i < 21; i++) {
+            jdbc.update("insert into users (id, email, password_hash) values (?, ?, 'x')", UUID.randomUUID(), uniqueEmail());
+        }
+        var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        try {
+            statistics.clear();
+            assertThat(adminService.users(0).users()).hasSize(20);
+            assertThat(statistics.getPrepareStatementCount()).isEqualTo(3);   // the page, the total, the file counts
+        } finally {
+            statistics.setStatisticsEnabled(false);
+        }
     }
 
     @Test
