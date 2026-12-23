@@ -49,4 +49,11 @@ public class DocumentRepositoryAdapter implements DocumentRepository {
                 .map(converter::toSummary)
                 .toList();
     }
+
+    @Override
+    public long numberOfFiles(){
+        return jpa.count();
+    }
+
+
 }

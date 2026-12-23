@@ -1,7 +1,9 @@
 package com.faf.jiggly.pocket;
 
+import com.faf.jiggly.pocket.adapter.in.http.AdminController;
 import com.faf.jiggly.pocket.adapter.in.http.AuthenticatedUser;
 import com.faf.jiggly.pocket.adapter.in.http.FileController;
+import com.faf.jiggly.pocket.domain.usecase.AdminService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +52,12 @@ class RoleAccessTests {
 
     @Autowired
     private FileController fileController;
+
+    @Autowired
+    private AdminController adminController;
+
+    @Autowired
+    private AdminService adminService;
 
     /** One browser: its own cookies. */
     private class Browser {
@@ -199,5 +207,58 @@ class RoleAccessTests {
             assertThatThrownBy(() -> fileController.download(principal, UUID.randomUUID().toString()))
                     .isInstanceOf(AccessDeniedException.class);
         }
+    }
+
+    // ---------- GET /admin/stats (R.4a) ----------
+
+    @Test
+    void statsCountUsersLocksTwoFactorAndFiles() throws Exception {
+        // other tests use the same database, so only the difference is checked
+        var before = adminService.stats();
+
+        var alice = uniqueEmail();
+        var bob = uniqueEmail();
+        var carol = uniqueEmail();
+        var aliceBrowser = user(alice);
+        user(bob);
+        user(carol);
+        for (int i = 1; i <= 4; i++) {
+            assertThat(aliceBrowser.upload("file " + i).statusCode()).isEqualTo(201);
+        }
+        jdbc.update("update users set locked = true where email in (?, ?)", alice, bob);
+        jdbc.update("update users set totp_enabled = true, totp_secret = 'x' where email = ?", carol);
+
+        // four different numbers on purpose: swapped values in Stats would be noticed
+        var after = adminService.stats();
+        assertThat(after.users() - before.users()).as("users").isEqualTo(3);
+        assertThat(after.locked() - before.locked()).as("locked").isEqualTo(2);
+        assertThat(after.withTwoFactor() - before.withTwoFactor()).as("withTwoFactor").isEqualTo(1);
+        assertThat(after.files() - before.files()).as("files").isEqualTo(4);
+    }
+
+    @Test
+    void statsAreOnlyForAdminsAndHoldOnlyNumbers() throws Exception {
+        assertThat(new Browser().send("GET", "/admin/stats").statusCode()).isEqualTo(401);
+
+        var asUser = user(uniqueEmail()).send("GET", "/admin/stats");
+        assertThat(asUser.statusCode()).isEqualTo(403);
+        assertThat(asUser.body()).isEqualTo(FORBIDDEN);
+
+        var asAdmin = admin().send("GET", "/admin/stats");
+        assertThat(asAdmin.statusCode()).isEqualTo(200);
+        // exactly these four names, each with a number: nothing else can slip in unnoticed
+        assertThat(asAdmin.body().replaceAll("[{}]", "").split(",")).hasSize(4)
+                .allMatch(field -> field.matches("\"(users|locked|withTwoFactor|files)\":\\d+"))
+                .doesNotHaveDuplicates();
+    }
+
+    @Test
+    void statsRefuseUsersEvenWithoutTheUrlRules() {
+        // calls the controller directly, past SecurityConfig: only @PreAuthorize is left
+        var principal = new AuthenticatedUser(UUID.randomUUID().toString());
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                principal, null, AuthorityUtils.createAuthorityList("ROLE_USER")));
+
+        assertThatThrownBy(() -> adminController.stats()).isInstanceOf(AccessDeniedException.class);
     }
 }

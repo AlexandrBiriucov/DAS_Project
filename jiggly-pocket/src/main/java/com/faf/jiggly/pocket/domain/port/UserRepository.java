@@ -26,4 +26,20 @@ public interface UserRepository {
      * the stored one. Atomic: of two concurrent calls with the same step, only one returns true.
      */
     boolean acceptTimeStepIfNewer(UserId id, long step);
+
+
+    //calculate all users
+    long countUsers();
+
+
+
+    //calculate users that have 2fa on
+    long countTwoFactor();
+
+
+
+    //calculate locked users
+    long countLocked();
+
+
 }

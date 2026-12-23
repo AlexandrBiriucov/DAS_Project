@@ -204,6 +204,36 @@
               }
             }
           ]
+        },
+        {
+          "name": "Demo: admin statistics as a normal user -> 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/admin/stats",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "admin",
+                "stats"
+              ]
+            },
+            "description": "Only admins may see the statistics. Alice is logged in, but has the role USER."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('No numbers, only Forbidden', () => pm.expect(pm.response.json()).to.eql({ error: 'Forbidden' }));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

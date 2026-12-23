@@ -120,7 +120,7 @@ The repo is public, so CodeQL and the Security tab are free. Proposed steps, the
 
 Rules for every workflow: `permissions: contents: read` (more only for the job that needs it), actions pinned to a full commit hash with the version as a comment, `persist-credentials: false` on checkout, a timeout, never a secret in the file.
 
-## Phase Roles (roles + admin) — R.1–R.3 DONE, next R.4, branch `feature/roles`
+## Phase Roles (roles + admin) — R.1–R.3 DONE, R.4a half done (stats), next the user list, branch `feature/roles`
 Decided with the user (2026-12-23):
 - Two roles, one per user: USER (own files) and ADMIN (manages accounts). **Separation of duties: an admin has no files** (all `/files` endpoints refuse admins) and never sees other people's files, not even names or descriptions, only counts. Whoever wants both uses two accounts.
 - The first admin comes from the server configuration (`.env`: email + first password), created at startup only if there is no admin yet. Never by registering a certain email: emails are not verified, so an attacker could register it first. If the email already belongs to a normal account: don't promote it, log an error. Admins can't make other admins.
@@ -132,10 +132,11 @@ Steps:
 - R.1 — DONE: `V3__add_roles.sql` (`role varchar(20) not null default 'USER'` + check `users_role_known`, `locked boolean not null default false`), enum `Role`, `User.role`/`User.locked`. Nothing checks them yet: the app behaves as before. `role` and `locked` are `updatable = false` in `UserJpaEntity`: saving an entity writes the whole row, so an old copy (e.g. during a 2FA change) would undo a lock. **Change them only with their own UPDATE statement (R.4)**, never through `save`. Tests: `RolesMigrationTests` (real upgrade V2 → V3 with an existing user), `savingAnOldCopyOfTheUserNeverUndoesALock` (fails without `updatable = false`), `nobodyCanChooseARoleWhenRegistering`, `databaseRejectsUnknownRole`.
 - R.2 — DONE: `FirstAdminService` (domain) + `FirstAdminConfig` (runs it at startup, before the port opens). Admin exists → values ignored; nothing set → no admin; only one value, bad email (plain addresses only) or password under 16 characters / over 72 bytes → the app doesn't start; email already registered → never promoted, error in the log. The messages never contain the email or password. Until R.3 the admin is still treated like a normal user. No "change password" exists yet, so the admin keeps the first password (suggested as a feature soon after the roles). Tests: `FirstAdminServiceTests`, `FirstAdminStartupTests`; all cases also tried with the real jar.
 - R.3 — DONE: access rules as in "Security rules" (Roles), `/auth/me` returns `role`, `AccessDeniedException` → 403 in `GlobalExceptionHandler` (would have been a 500). Frontend: `PAGES` in `sidebar.js` has an optional `role`, admins go from `files.html` to Settings until R.6. R.4 adds the lock check to `CurrentRoleFilter`. Tests: `RoleAccessTests` (also passes with the `/files` rule removed from `SecurityConfig`: the second layer holds alone).
-- R.4 — admin API: list users, statistics, lock/unlock, lock takes effect at once.
+- R.4a — read only. `GET /admin/stats` DONE (written by the user): `AdminController` → `AdminService.stats()` → counts in both repository ports; `users` counts all accounts incl. admins. Tests in `RoleAccessTests` (`stats...`). Next: `GET /admin/users` (id, email, role, locked, twoFactorEnabled, fileCount, createdAt; never file names, hashes or secrets).
+- R.4b — lock/unlock (`POST /admin/users/{id}/lock` and `/unlock`), takes effect at once.
 - R.5 — 2FA required for admins.
 - R.6 — admin page.
-- R.7 — Postman demos, `TESTING.md`, API contract, threat model note.
+- R.7 — Postman folder for the admin (login, stats, list, lock; the 403 demo as Alice exists already), `TESTING.md`, API contract, threat model note.
 
 ## Phase 4 (features) — DONE
 - 4.1 `GET /files` — DONE: the logged-in user's files (owner from the session, never from the request), newest first, as `{id, title, description, createdAt}`; `description` is always present, `null` when empty; never `path` or the owner id (domain record `DocumentSummary` has no such fields). Spring Data derived query `findByUserIdOrderByCreatedAtDescIdDesc`.
@@ -227,6 +228,9 @@ Auth:
 - `POST /auth/2fa/confirm` `{"code"}` → 204 (2FA on); 400 `{"error":"Invalid code"}`, 400 `{"error":"No 2FA setup in progress"}`, 400 for a malformed code.
 - `POST /auth/2fa/disable` `{"password","code"}` → 204 (2FA off); 401 `{"error":"Invalid password or code"}`; 409 `{"error":"2FA is not enabled"}`.
 - A code works only once: after confirm or a login, the next action needs the app's next code.
+
+Admin (logged in as ADMIN; a normal user gets 403 `{"error":"Forbidden"}`):
+- `GET /admin/stats` → 200 `{"users","locked","withTwoFactor","files"}` (numbers only; `users` counts all accounts).
 
 Files (logged in as USER; an admin gets 403 `{"error":"Forbidden"}`):
 - `GET /files` → 200 `[{"id","title","description","createdAt"}]`, newest first; `description` may be `null`.

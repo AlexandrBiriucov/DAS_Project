@@ -96,6 +96,25 @@ class UserRepositoryAdapterTests {
         // Simulates two requests that both passed the "email exists?" check before either saved:
         // the pre-check always says "not there", so only the database constraint can catch the duplicate.
         var racingRepository = new UserRepository() {
+
+            @Override
+            public long countLocked() {
+                
+                return userRepository.countLocked();
+            }
+
+            @Override
+            public long countTwoFactor() {
+                
+                return userRepository.countTwoFactor();
+            }
+
+
+            @Override
+            public long countUsers() {
+                
+                return userRepository.countUsers();
+            }
             @Override
             public User save(User user) {
                 return userRepository.save(user);

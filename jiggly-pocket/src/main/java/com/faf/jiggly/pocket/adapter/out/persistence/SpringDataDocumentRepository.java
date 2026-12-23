@@ -18,4 +18,7 @@ interface SpringDataDocumentRepository extends JpaRepository<DocumentJpaEntity, 
      * with the owner id as a bound parameter. {@code id} only breaks ties between equal timestamps.
      */
     List<DocumentJpaEntity> findByUserIdOrderByCreatedAtDescIdDesc(UUID userId);
+
+    // long count();
+
 }

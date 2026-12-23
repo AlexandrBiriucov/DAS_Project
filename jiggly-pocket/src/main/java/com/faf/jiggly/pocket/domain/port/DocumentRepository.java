@@ -17,4 +17,9 @@ public interface DocumentRepository {
 
     /** Deletes the row (committed when this returns). Does nothing if there is no such row. */
     void deleteById(UUID id);
+
+        
+    long numberOfFiles();
 }
+
+

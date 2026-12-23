@@ -22,6 +22,13 @@ interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, UUID> {
 
     boolean existsByRole(Role role);
 
+    // long count();
+
+
+    long countByLockedTrue();
+
+    long countByTotpEnabledTrue();
+
     /**
      * Replay protection in one atomic statement: stores the time step only if it is newer than the last accepted
      * one. Postgres locks the row for the UPDATE, so two requests with the same code can't both get 1 back.

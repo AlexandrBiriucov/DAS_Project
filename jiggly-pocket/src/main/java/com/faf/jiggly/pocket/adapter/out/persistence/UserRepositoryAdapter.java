@@ -78,6 +78,25 @@ public class UserRepositoryAdapter implements UserRepository {
         return jpa.acceptTimeStepIfNewer(id.id(), step) == 1;
     }
 
+    
+    @Override
+    public long countUsers(){
+        return jpa.count();
+
+    }
+    
+    @Override
+    public long countTwoFactor(){
+        return jpa.countByTotpEnabledTrue();
+    }
+    
+    @Override
+    public long countLocked(){
+        long locked = jpa.countByLockedTrue();
+        return locked;
+    }
+
+
     private static UserJpaEntity toEntity(User user) {
         var twoFactor = user.twoFactor();
         return UserJpaEntity.newUser(user.id().id(), user.email(), user.passwordHash(),
@@ -115,4 +134,9 @@ public class UserRepositoryAdapter implements UserRepository {
         }
         return false;
     }
+
+
+
+
+
 }

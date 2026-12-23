@@ -429,12 +429,16 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | | not logged in | USER | ADMIN |
 |---|---|---|---|
 | `/files...` (list, upload, download, delete) | 401 | own files | 403 `{"error":"Forbidden"}`: admins have no files |
-| `/admin/...` | 401 | 403 | allowed (404 for now: the endpoints come in R.4) |
+| `/admin/...` | 401 | 403 | `/admin/stats` works; other addresses 404 until they are built |
 | `/auth/me`, 2FA settings, logout | 401 | yes | yes |
 
 In the browser: log in as admin → you land on **Settings**, the menu has no "My files". Then F12 → Console:
 `(await fetch('/files')).status` → `403` (the server refuses, not only the menu), `(await fetch('/admin/users')).status`
 → `404`. The same two lines as a normal user → `200` and `403`.
+
+Statistics, as admin in the same console: `await (await fetch('/admin/stats')).json()` → for example
+`{users: 13, locked: 0, withTwoFactor: 4, files: 611}` (`users` counts all accounts, also the admin). As a normal user:
+`{error: 'Forbidden'}`.
 
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
