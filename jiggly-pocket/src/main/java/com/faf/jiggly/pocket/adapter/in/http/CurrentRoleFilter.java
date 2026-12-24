@@ -14,7 +14,11 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Gives a logged-in user the role that is in the database right now, on every request.
@@ -25,6 +29,9 @@ import java.util.List;
  *
  * <p>A locked or deleted account is thrown out here: its session is ended and the request counts as not logged in (401).
  * Ended, not only refused, so that an old session doesn't come back to life when the account is unlocked.
+ *
+ * <p>A login also ends after a fixed time ({@code maxAge}), no matter how active it is: a stolen session can't be kept
+ * alive forever. The limit without activity is a setting of the session itself (application.yaml).
  *
  * <p>Not a Spring bean on purpose: Spring Boot would also register it outside the security chain.
  * SecurityConfig puts it right before the access rules are checked.
@@ -39,11 +46,15 @@ public class CurrentRoleFilter extends OncePerRequestFilter {
 
     private final UserService userService;
     private final RequestMatcher publicFiles;
+    private final Clock clock;
+    private final Duration maxAge;
 
     /** @param publicFiles pages, scripts and styles: open to everyone, so no database query for them */
-    public CurrentRoleFilter(UserService userService, RequestMatcher publicFiles) {
+    public CurrentRoleFilter(UserService userService, RequestMatcher publicFiles, Clock clock, Duration maxAge) {
         this.userService = userService;
         this.publicFiles = publicFiles;
+        this.clock = clock;
+        this.maxAge = maxAge;
     }
 
     @Override
@@ -58,13 +69,28 @@ public class CurrentRoleFilter extends OncePerRequestFilter {
         if (session != null && session.getPrincipal() instanceof AuthenticatedUser principal) {
             // a new context for this request only; it is not written back to the session
             var context = SecurityContextHolder.createEmptyContext();
-            userService.findById(principal.userId()).filter(user -> !user.locked()).ifPresentOrElse(
+            currentUser(principal, request).ifPresentOrElse(
                     user -> context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null,
                             authoritiesOf(user, request))),
                     () -> endSession(request));
             SecurityContextHolder.setContext(context);
         }
         chain.doFilter(request, response);
+    }
+
+    /** Empty if this session must not go on: the login is too old, or the account is locked or deleted. */
+    private Optional<User> currentUser(AuthenticatedUser principal, HttpServletRequest request) {
+        if (isTooOld(request)) {
+            return Optional.empty();
+        }
+        return userService.findById(principal.userId()).filter(user -> !user.locked());
+    }
+
+    /** Every login starts a new session (SessionLogin), so the session is exactly as old as the login. */
+    private boolean isTooOld(HttpServletRequest request) {
+        var httpSession = request.getSession(false);
+        return httpSession == null
+                || !clock.instant().isBefore(Instant.ofEpochMilli(httpSession.getCreationTime()).plus(maxAge));
     }
 
     /**

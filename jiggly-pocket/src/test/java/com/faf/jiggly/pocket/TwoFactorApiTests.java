@@ -467,7 +467,7 @@ class TwoFactorApiTests {
         var wrong = codeJson(TotpTestCodes.wrongCode(secret));
         var token = csrfToken(client);
 
-        // 20 guesses at the same moment in the same session: without the session lock all 20 would be checked
+        // 20 guesses at the same moment in the same session: without the atomic count in the database all 20 would be checked
         var futures = new ArrayList<CompletableFuture<HttpResponse<byte[]>>>();
         for (int i = 0; i < 20; i++) {
             futures.add(client.sendAsync(postRequest("/auth/2fa/verify", wrong, token), HttpResponse.BodyHandlers.ofByteArray()));
@@ -682,6 +682,65 @@ class TwoFactorApiTests {
         assertThat(body(tooLate)).isEqualTo("{\"error\":\"Log in first\"}");
         post(client, "/auth/login", credentials(email));
         assertThat(post(client, "/auth/2fa/verify", correctCode).statusCode()).isEqualTo(200);   // the code wasn't used up
+    }
+
+    // ---------- other logins (S.4) ----------
+
+    @Test
+    void turning2faOnLogsOutAllOtherDevices() throws Exception {
+        var email = uniqueEmail();
+        var laptop = loggedInClient(email);
+        var intruder = newClient();
+        assertThat(post(intruder, "/auth/login", credentials(email)).statusCode()).isEqualTo(200);
+        var bob = loggedInClient(uniqueEmail());
+        var secret = setupSecret(laptop);
+
+        // a wrong code changes nothing, so it must not log anyone out either
+        assertThat(post(laptop, "/auth/2fa/confirm", codeJson(TotpTestCodes.wrongCode(secret))).statusCode()).isEqualTo(400);
+        assertThat(get(intruder, "/auth/me").statusCode()).isEqualTo(200);
+
+        assertThat(post(laptop, "/auth/2fa/confirm", codeJson(TotpTestCodes.currentCode(secret))).statusCode()).isEqualTo(204);
+
+        assertThat(get(intruder, "/auth/me").statusCode()).isEqualTo(401);
+        assertThat(body(post(intruder, "/auth/login", credentials(email)))).contains("twoFactorRequired");   // now a code is needed
+        assertThat(get(laptop, "/auth/me").statusCode()).isEqualTo(200);
+        assertThat(get(bob, "/auth/me").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void turning2faOffLogsOutAllOtherDevices() throws Exception {
+        var email = uniqueEmail();
+        var laptop = loggedInClient(email);
+        var secret = enable2fa(laptop);
+        var phone = newClient();
+        post(phone, "/auth/login", credentials(email));
+        assertThat(post(phone, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret))).statusCode()).isEqualTo(200);
+        clock.advance(Duration.ofMinutes(1));
+        var code = TotpTestCodes.codeAt(secret, clock.instant());
+
+        assertThat(post(laptop, "/auth/2fa/disable", disableJson("wrong-password", code)).statusCode()).isEqualTo(401);
+        assertThat(get(phone, "/auth/me").statusCode()).isEqualTo(200);
+
+        assertThat(post(laptop, "/auth/2fa/disable", disableJson(PASSWORD, code)).statusCode()).isEqualTo(204);
+
+        assertThat(get(phone, "/auth/me").statusCode()).isEqualTo(401);
+        assertThat(get(laptop, "/auth/me").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void passwordChangeCancelsALoginThatWaitsForTheCode() throws Exception {
+        var email = uniqueEmail();
+        var laptop = loggedInClient(email);
+        var secret = enable2fa(laptop);
+        var intruder = newClient();   // knows the old password
+        assertThat(body(post(intruder, "/auth/login", credentials(email)))).contains("twoFactorRequired");
+
+        assertThat(post(laptop, "/auth/password", "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"a-new-password\"}")
+                .statusCode()).isEqualTo(204);
+
+        var response = post(intruder, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Log in first\"}");
     }
 
     // ---------- helpers ----------

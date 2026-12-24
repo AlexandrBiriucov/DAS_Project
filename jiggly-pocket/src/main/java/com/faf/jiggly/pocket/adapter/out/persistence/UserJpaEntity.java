@@ -31,8 +31,11 @@ public class UserJpaEntity implements Persistable<UUID> {
     @Column(name = "email", nullable = false, length = 254, unique = true)
     private String email;
 
-    /** BCrypt hash, never the password itself. */
-    @Column(name = "password_hash", nullable = false, length = 100)
+    /**
+     * BCrypt hash, never the password itself. Not updatable for the same reason as {@link #locked}: saving an old copy
+     * must never bring back an old password. It has its own UPDATE.
+     */
+    @Column(name = "password_hash", nullable = false, length = 100, updatable = false)
     private String passwordHash;
 
     /** Active TOTP secret, AES-256-GCM encrypted, Base64. Null when 2FA was never confirmed. */

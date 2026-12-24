@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Checks that Flyway's migrations (V1 tables, V2 TOTP columns, V3 roles) created the schema from CLAUDE.md on a real Postgres,
+ * Checks that Flyway's migrations (V1 tables, V2 TOTP columns, V3 roles, V4 pending logins, V5 sessions) created the schema from CLAUDE.md on a real Postgres,
  * and that the database itself enforces the constraints (not only the Java code).
  * Each test runs in a transaction that is rolled back, so no rows are left behind.
  */
@@ -42,7 +42,7 @@ class DatabaseSchemaTests {
                 "select version || ' ' || success from flyway_schema_history where version is not null order by installed_rank",
                 String.class);
 
-        assertThat(applied).containsExactly("1 true", "2 true", "3 true");
+        assertThat(applied).containsExactly("1 true", "2 true", "3 true", "4 true", "5 true");
     }
 
     @Test
@@ -69,6 +69,27 @@ class DatabaseSchemaTests {
                 "path character varying(64) not null",
                 "description character varying(500) null",
                 "created_at timestamp with time zone not null default now()");
+    }
+
+    @Test
+    void pendingLoginsTableHasExpectedColumnsAndLimits() {
+        assertThat(columns("pending_logins")).containsExactly(
+                "id uuid not null",
+                "user_id uuid not null",
+                "attempts integer not null default 0",
+                "expires_at timestamp with time zone not null");
+
+        var userId = UUID.randomUUID();
+        insertUser(userId, "pending@test.com");
+        jdbc.update("insert into pending_logins (id, user_id, expires_at) values (?, ?, now())", UUID.randomUUID(), userId);
+        jdbc.update("delete from users where id = ?", userId);   // takes the pending login with it
+        assertThat(jdbc.queryForObject("select count(*) from pending_logins where user_id = ?", Integer.class, userId)).isZero();
+
+        insertUser(userId, "pending@test.com");
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into pending_logins (id, user_id, attempts, expires_at) values (?, ?, 6, now())", UUID.randomUUID(), userId))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("pending_logins_attempts_limit");
     }
 
     @Test

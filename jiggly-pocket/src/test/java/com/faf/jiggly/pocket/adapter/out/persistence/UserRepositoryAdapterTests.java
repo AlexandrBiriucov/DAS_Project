@@ -109,6 +109,11 @@ class UserRepositoryAdapterTests {
             }
 
             @Override
+            public boolean changePasswordHash(UserId id, String oldHash, String newHash) {
+                return userRepository.changePasswordHash(id, oldHash, newHash);
+            }
+
+            @Override
             public long countLocked() {
                 
                 return userRepository.countLocked();
@@ -286,6 +291,28 @@ class UserRepositoryAdapterTests {
         assertThat(loaded.locked()).isTrue();
         assertThat(loaded.role()).isEqualTo(Role.ADMIN);
         assertThat(loaded.twoFactor().enabled()).isTrue();   // the 2FA change itself was written
+    }
+
+    @Test
+    void savingAnOldCopyOfTheUserNeverBringsBackTheOldPassword() {
+        var user = userService.register(uniqueEmail(), "supersecret123");
+        var oldCopy = jpa.findById(user.id().id()).orElseThrow();   // e.g. a 2FA change that started before
+
+        assertThat(userService.changePassword(user.id(), "supersecret123", "a-new-password")).isTrue();
+        oldCopy.updateTwoFactor(null, false, "cGVuZGluZw==", null);
+        jpa.saveAndFlush(oldCopy);
+
+        assertThat(userService.authenticate(user.email(), "a-new-password")).isPresent();
+        assertThat(userService.authenticate(user.email(), "supersecret123")).isEmpty();
+    }
+
+    @Test
+    void passwordHashIsChangedOnlyIfItIsStillTheCheckedOne() {
+        var user = userService.register(uniqueEmail(), "supersecret123");
+
+        assertThat(userRepository.changePasswordHash(user.id(), HASH, "new")).isFalse();
+        assertThat(userRepository.changePasswordHash(user.id(), user.passwordHash(), HASH)).isTrue();
+        assertThat(userRepository.findById(user.id()).orElseThrow().passwordHash()).isEqualTo(HASH);
     }
 
     @Test

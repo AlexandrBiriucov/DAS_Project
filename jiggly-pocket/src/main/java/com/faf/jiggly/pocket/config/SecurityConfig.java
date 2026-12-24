@@ -4,6 +4,7 @@ import com.faf.jiggly.pocket.adapter.in.http.CurrentRoleFilter;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -30,6 +31,8 @@ import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.Arrays;
 
 /**
@@ -59,7 +62,9 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    SecurityContextRepository securityContextRepository,
                                                    CsrfTokenRepository csrfTokenRepository,
-                                                   UserService userService) throws Exception {
+                                                   UserService userService,
+                                                   Clock clock,
+                                                   @Value("${jiggly.session-max-age}") Duration sessionMaxAge) throws Exception {
        
                  http.authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login").permitAll()
@@ -78,7 +83,7 @@ public class SecurityConfig {
                         .anyRequest().authenticated())   // deny by default
 
                 // the role comes from the database on every request, right before the rules above are checked
-                .addFilterBefore(new CurrentRoleFilter(userService, publicStaticFiles()), AuthorizationFilter.class)
+                .addFilterBefore(new CurrentRoleFilter(userService, publicStaticFiles(), clock, sessionMaxAge), AuthorizationFilter.class)
 
                 .securityContext(context -> context.securityContextRepository(securityContextRepository))
 

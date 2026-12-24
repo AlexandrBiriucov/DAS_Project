@@ -1,6 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
-import com.faf.jiggly.pocket.domain.model.UserId;
+import com.faf.jiggly.pocket.domain.usecase.PendingLoginService;
 import com.faf.jiggly.pocket.domain.usecase.TwoFactorService;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,12 +35,18 @@ public class TwoFactorController {
 
     private final TwoFactorService twoFactorService;
     private final UserService userService;
+    private final PendingLoginService pendingLoginService;
     private final SessionLogin sessionLogin;
+    private final UserSessions userSessions;
 
-    public TwoFactorController(TwoFactorService twoFactorService, UserService userService, SessionLogin sessionLogin) {
+    public TwoFactorController(TwoFactorService twoFactorService, UserService userService,
+                               PendingLoginService pendingLoginService, SessionLogin sessionLogin,
+                               UserSessions userSessions) {
         this.twoFactorService = twoFactorService;
         this.userService = userService;
+        this.pendingLoginService = pendingLoginService;
         this.sessionLogin = sessionLogin;
+        this.userSessions = userSessions;
     }
 
     public record DisableRequest(
@@ -59,40 +65,42 @@ public class TwoFactorController {
             String code) {}
 
     /**
-     * Second step of a 2FA login. Public (the user is not logged in yet) but needs the pending marker that
-     * POST /auth/login put into this session after a correct password, and a CSRF token.
+     * Second step of a 2FA login. Public (the user is not logged in yet) but needs the pending login that
+     * POST /auth/login started in this session after a correct password, and a CSRF token.
      * Correct code: full login exactly like a normal one (new session id, new CSRF token) and 200 {"id": ...}.
-     * Account locked in the meantime: 403. Wrong code: 401, still not logged in. No marker (password step skipped): 401.
+     * Account locked in the meantime: 403. Wrong code: 401, still not logged in. No pending login (password step skipped): 401.
      */
     @PostMapping("/verify")
     public ResponseEntity<Map<String, String>> verify(@Valid @RequestBody CodeRequest request,
                                                       HttpServletRequest httpRequest,
                                                       HttpServletResponse httpResponse) {
-        var lock = sessionLogin.lock(httpRequest);
-        if (lock == null) {
-            return logInFirst();   // no session at all: the password step never happened
+        var pendingId = sessionLogin.pendingTwoFactor(httpRequest);
+        var user = pendingId.flatMap(pendingLoginService::find);   // missing, expired or used up -> empty
+        if (user.isEmpty()) {
+            return logInFirst();
         }
-        synchronized (lock) {   // check and count attempts atomically per session (no parallel guessing)
-            var pending = sessionLogin.pendingTwoFactor(httpRequest);   // missing, expired or used up -> empty
-            if (pending.isEmpty()) {
-                return logInFirst();
-            }
-            var userId = pending.get().userId();
-            if (userService.isLocked(UserId.fromString(userId))) {   // locked after the password step
-                sessionLogin.cancelPendingTwoFactor(httpRequest);
-                LOG.info("2FA login refused: user {} is locked", userId);
-                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", AuthController.ACCOUNT_LOCKED));
-            }
-            if (!twoFactorService.verifyLogin(UserId.fromString(userId), request.code())) {
-                if (sessionLogin.recordFailedAttempt(httpRequest, pending.get())) {
-                    LOG.warn("2FA login: too many wrong codes for user {}, pending login discarded", userId);
-                }
-                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid code"));
-            }
-            sessionLogin.logIn(userId, httpRequest, httpResponse);   // the pending session (and marker) is thrown away
-            sessionLogin.markTwoFactorPassed(httpRequest);
-            return ResponseEntity.ok(Map.of("id", userId));
+        var id = pendingId.get();
+        var userId = user.get().asString();
+        if (userService.isLocked(user.get())) {   // locked after the password step
+            pendingLoginService.finish(id);
+            LOG.info("2FA login refused: user {} is locked", userId);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", AuthController.ACCOUNT_LOCKED));
         }
+        if (!pendingLoginService.useAttempt(id)) {   // count first, then check: no extra guesses for parallel requests
+            return logInFirst();
+        }
+        if (!twoFactorService.verifyLogin(user.get(), request.code())) {
+            if (pendingLoginService.find(id).isEmpty()) {
+                LOG.warn("2FA login: too many wrong codes for user {}, pending login discarded", userId);
+            }
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid code"));
+        }
+        if (!pendingLoginService.finish(id)) {   // a parallel request has already used this pending login
+            return logInFirst();
+        }
+        sessionLogin.logIn(userId, httpRequest, httpResponse);   // the pending session is thrown away
+        sessionLogin.markTwoFactorPassed(httpRequest);
+        return ResponseEntity.ok(Map.of("id", userId));
     }
 
     /** No valid pending login (never logged in, expired after 5 minutes, or 5 wrong codes): start again. */
@@ -101,13 +109,15 @@ public class TwoFactorController {
     }
 
     /**
-     * Turns 2FA off: 204. Needs the session, CSRF, the password and a current (not yet used) code.
+     * Turns 2FA off and ends all other logins of this user: 204. Needs the session, CSRF, the password and a current (not yet used) code.
      * Wrong password or code: 401 {"error":"Invalid password or code"}. 2FA not on: 409.
      */
     @PostMapping("/disable")
     public ResponseEntity<Void> disable(@AuthenticationPrincipal AuthenticatedUser user,
-                                        @Valid @RequestBody DisableRequest request) {
+                                        @Valid @RequestBody DisableRequest request,
+                                        HttpServletRequest httpRequest) {
         twoFactorService.disable(user.userId(), request.password(), request.code());
+        userSessions.endOthers(user.userId(), httpRequest);
         return ResponseEntity.noContent().build();
     }
 
@@ -118,13 +128,15 @@ public class TwoFactorController {
         return Map.of("otpauthUrl", setup.otpauthUrl(), "secret", setup.secret());
     }
 
-    /** 204: 2FA is on. Wrong code or nothing pending: 400 (GlobalExceptionHandler). */
+    /** 204: 2FA is on, all other logins of this user are ended. Wrong code or nothing pending: 400 (GlobalExceptionHandler). */
     @PostMapping("/confirm")
     public ResponseEntity<Void> confirm(@AuthenticationPrincipal AuthenticatedUser user,
                                         @Valid @RequestBody CodeRequest request,
                                         HttpServletRequest httpRequest) {
         twoFactorService.confirm(user.userId(), request.code());
         sessionLogin.markTwoFactorPassed(httpRequest);
+        // somebody with only the password may be logged in already: they must not stay in
+        userSessions.endOthers(user.userId(), httpRequest);
         return ResponseEntity.noContent().build();
     }
 }
