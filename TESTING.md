@@ -169,7 +169,7 @@ Then build and start the app (keep this window open):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
-`Successfully applied 3 migrations`; later starts log `Schema "public" is up to date`.
+`Successfully applied 4 migrations`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
 
 **Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
@@ -547,7 +547,8 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 4, all `t`. From V4 also
+`pending_logins`: logins that still wait for the 2FA code, with the number of codes tried (5 at most).
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).

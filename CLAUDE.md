@@ -20,7 +20,7 @@ change should keep (or add) the tests that prove it.
 
 ## Stack
 - Java 25, Spring Boot 4.1.4, Maven multi-module (parent `pom.xml`, module `jiggly-pocket`); versions come from Spring Boot's BOM
-- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`; `V3__add_roles.sql`: `role`, `locked` on `users`)
+- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`; `V3__add_roles.sql`: `role`, `locked` on `users`; `V4__add_pending_logins.sql`: `pending_logins`)
 - Docker (`jiggly-pocket/Dockerfile`, `compose.yaml`): services `postgres` and `jiggly-pocket` (app on `http://localhost:8081`); named volumes `postgres-data` and `uploads`
 - Tests: JUnit 5 + Testcontainers. All `@SpringBootTest` tests import `TestcontainersConfiguration` (Postgres 17, `@ServiceConnection`), so **Docker Desktop must be running to run the tests**.
 - Run tests: `mvn -pl jiggly-pocket -am test` (Windows: `.\mvnw.cmd -pl jiggly-pocket -am test`)
@@ -30,11 +30,11 @@ change should keep (or add) the tests that prove it.
 
 ## Structure (hexagonal / ports and adapters) — keep it this way
 `jiggly-pocket/src/main/java/com/faf/jiggly/pocket/`
-- `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `SessionLogin` (the only place that starts a session: full login or pending-2FA marker, both with a new session id and CSRF token), `PendingTwoFactorLogin` (session marker: user id, attempt counter, expiry), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `CurrentRoleFilter` (role per request), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
+- `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `SessionLogin` (the only place that starts a session: full login or pending-2FA marker, both with a new session id and CSRF token), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `CurrentRoleFilter` (role per request), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
 - `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt), `ClockConfig` (`Clock` bean: the only source of "now" for TOTP), `FirstAdminConfig` (runs `FirstAdminService` at every start)
 - `domain/model` — records (`User` incl. `TwoFactor`, `Role` and `locked`, `UserId`, `Role` (USER, ADMIN), `TwoFactor` (encrypted secrets only), `Document`, `DocumentDraft`, `DocumentSummary`)
-- `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file), `TotpService` (RFC 6238: secret, otpauth URL, verify ±1 step in constant time) with the package-private `Base32` codec, `TwoFactorService` (setup/confirm; encrypts secrets with `EncryptionService` before the repository)
-- `domain/port` — interfaces the domain depends on (`UserRepository`, `DocumentRepository`, `FileStorage`). The domain knows nothing about JPA or Postgres.
+- `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file), `TotpService` (RFC 6238: secret, otpauth URL, verify ±1 step in constant time) with the package-private `Base32` codec, `TwoFactorService` (setup/confirm; encrypts secrets with `EncryptionService` before the repository), `PendingLoginService` (between password and 2FA code: 5 attempts, 5 minutes)
+- `domain/port` — interfaces the domain depends on (`UserRepository`, `DocumentRepository`, `PendingLoginRepository`, `FileStorage`). The domain knows nothing about JPA or Postgres.
 - `adapter/out/persistence` — Postgres implementations of the repository ports:
   - JPA entities `UserJpaEntity`, `DocumentJpaEntity` (implement `Persistable`, so a new row is always an INSERT, never a merge)
   - Spring Data repositories `SpringDataUserRepository`, `SpringDataDocumentRepository` (package-private, used only by the adapters)
@@ -68,8 +68,8 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
   - Codes: SHA-1, 6 digits, 30-second steps, ±1 step of drift, constant-time comparison, only the time from the `Clock` bean. Input: exactly 6 ASCII digits (`@Pattern [0-9]{6}`), anything else → 400.
   - Secret: 160 bits from `SecureRandom`, stored only encrypted (`EncryptionService`, AES-256-GCM, Base64 in `users.totp_secret` / `totp_pending_secret`); returned once by `setup` (with `Cache-Control: no-store`), never logged, never in an error or any other response.
   - Turning on is two steps (`setup` → pending, `confirm` with a code → on), so a user can't lock themselves out with a typo.
-  - Login: password OK + 2FA on → only a "pending 2FA" marker in a new session (`PendingTwoFactorLogin`), security context empty, everything protected stays 401. The code step (`/auth/2fa/verify`) does a full login like a normal one (new session id, new CSRF token). Sessions are only ever started by `SessionLogin`.
-  - Brute force: 5 wrong codes per password step, then the marker is removed; the marker expires after 5 minutes. Checked under a per-session lock, so parallel requests can't get more guesses.
+  - Login: password OK + 2FA on → only the id of a pending login in a new session (`PendingLoginService`, table `pending_logins`), security context empty, everything protected stays 401. The code step (`/auth/2fa/verify`) does a full login like a normal one (new session id, new CSRF token). Sessions are only ever started by `SessionLogin`.
+  - Brute force: 5 codes per password step, then the password again; a pending login expires after 5 minutes. Each attempt is counted by one atomic UPDATE **before** the code is checked (never check first and count afterwards), so parallel requests can't get more guesses.
   - Replay: each code works once. `totp_last_step` is updated by one atomic parameterized `update ... where totp_last_step is null or totp_last_step < :step` (also for `confirm` and `disable`); confirm never lowers it.
   - `disable` needs the session, CSRF, the password and a new code; one message for a wrong password or code; removes both secrets.
   - Nothing reveals whether a user has 2FA before the password was verified (wrong password → the same 401 for everyone).
@@ -95,11 +95,22 @@ After the last presentation the mentor asked for much more: a complete, "normal"
 
 Every feature, when it's done, includes: tests (incl. the security checks), Postman requests + "Demo: ..." requests, the API contract section and `TESTING.md` updated, the frontend page/part in `static/` (same rules as Phase 5), a threat model note (which threats it adds or closes), and a short explanation the user can present. New database columns or tables go in a new Flyway migration (`V3__...`, never edit applied ones). One git branch per feature, from an up-to-date `main` (the user creates it).
 
-Suggested order (each depends on the ones before it):
+**Agreed order (2026-12-24), security and visible features alternate.** It replaces the order of the older, more detailed list below, whose descriptions still apply:
+1. Sessions + change password — IN PROGRESS, see "Phase Sessions"
+2. Small package: choose several file types at once in the filter tiles (browser only), rename, sort (name, date), favourites (pinned at the top), select several files (delete, download as ZIP)
+3. Admin page (R.6; mockup shown, version A "rows like My files" suggested, design postponed: the teammate looks for a template) and R.7
+4. Login protection: rate limiting + audit log ("Recent activity")
+5. Preview (5.13) and own folders (one level only, no folders in folders; a file is in one folder or none; the server checks that file AND folder belong to the user)
+6. Sharing
+7. HTTPS + deployment + CD
+8. If time allows: OAuth, trash bin (restore for 30 days), storage limit with a bar, delete account
+If time gets short: 1, 2, 4 and 7 are the minimum.
+
+Older list with the details (each depends on the ones before it):
 0. **Finish Phase 5** — merged into `main`; the user's ZAP run (5.8) is still open.
 1. **CI (GitHub Actions)** — DONE except the optional CI.5, see "Phase CI" below. On every push and pull request: build + all tests (Testcontainers works on GitHub's Ubuntu runners), dependency vulnerability check (OWASP Dependency-Check or Dependabot), CodeQL, Docker image build + Trivy scan; later a ZAP baseline scan against the app started in the pipeline. Small, and it protects every later feature, so it comes first. No secrets in the workflow file (GitHub Secrets only).
-2. **Roles + admin** — IN PROGRESS, see "Phase Roles" below (it replaces this draft where they differ). Roles `USER` and `ADMIN` (column on `users`, default `USER`; the first admin is created from configuration/env, never through the public API). Method security (`@PreAuthorize`), `/admin/**` only for ADMIN. Admin can list users, lock/unlock accounts (a locked user can't log in and loses existing sessions), see storage usage per user. **Admin can never read or download other users' files**: a deliberate design point for the presentation. `/auth/me` returns the role; the admin page shows only for admins (the server still checks everything). Admin actions are logged.
-3. **Session management** — sessions stored in Postgres (Spring Session JDBC: survive restarts, removes the "sessions in memory" limitation), idle timeout + absolute timeout, a limit of parallel sessions per user, a "Active sessions" list in Settings (device/browser, IP, last active; never the session id itself), revoke one session, "log out everywhere else", all sessions end on password change, 2FA disable and account lock. Must keep session fixation protection, CSRF rotation and the 2FA pending marker working; tests for each.
+2. **Roles + admin** — backend DONE and merged into `main`, page (R.6) and Postman (R.7) open, see "Phase Roles" below (it replaces this draft where they differ). Roles `USER` and `ADMIN` (column on `users`, default `USER`; the first admin is created from configuration/env, never through the public API). Method security (`@PreAuthorize`), `/admin/**` only for ADMIN. Admin can list users, lock/unlock accounts (a locked user can't log in and loses existing sessions), see storage usage per user. **Admin can never read or download other users' files**: a deliberate design point for the presentation. `/auth/me` returns the role; the admin page shows only for admins (the server still checks everything). Admin actions are logged.
+3. **Session management** — IN PROGRESS, see "Phase Sessions" below (it replaces this draft where they differ). Sessions stored in Postgres (Spring Session JDBC: survive restarts, removes the "sessions in memory" limitation), idle timeout + absolute timeout, a limit of parallel sessions per user, a "Active sessions" list in Settings (device/browser, IP, last active; never the session id itself), revoke one session, "log out everywhere else", all sessions end on password change, 2FA disable and account lock. Must keep session fixation protection, CSRF rotation and the 2FA pending marker working; tests for each.
 4. **OAuth login** — "Sign in with GitHub" (Google optional) with Spring Security `oauth2-client`, next to email/password. Open decisions before starting: how an OAuth account links to an existing email account (only by the provider's *verified* email, or not at all), whether OAuth users can set a password or 2FA, where client id/secret live (`.env`, never committed). Known catch: the session cookie is `SameSite=Strict`, so the browser does not send it when GitHub redirects back to the app, and the usual OAuth login check (state stored in the session) fails; decide before coding (e.g. `Lax` for the session cookie with CSRF still on every state-changing request, or keeping the OAuth state outside the Strict session). Uses the same session handling as step 3 (new session + CSRF token after login).
 5. **Sharing** — share a file read-only with another registered user ("Shared with me" page; the owner can revoke), and share links: random unguessable token, expiry date, optional password, optional download limit, revocable. Access rules become owner / viewer / link holder; every check stays on the server with the uniform 404. Tests for every access case (IDOR!).
 6. **File management** — rename, folders, search on the server, pagination of `GET /files`, per-user storage quota (upload refused when full; storage bar in the UI), maybe a trash bin (soft delete + restore + cleanup after N days).
@@ -120,7 +131,7 @@ The repo is public, so CodeQL and the Security tab are free. Proposed steps, the
 
 Rules for every workflow: `permissions: contents: read` (more only for the job that needs it), actions pinned to a full commit hash with the version as a comment, `persist-credentials: false` on checkout, a timeout, never a secret in the file.
 
-## Phase Roles (roles + admin) — R.1–R.3 DONE, R.4a: stats and user list, file counts and search done, R.4b (lock/unlock) done, R.5 done, next R.6, branch `feature/roles`
+## Phase Roles (roles + admin) — R.1–R.3 DONE, R.4a: stats and user list, file counts and search done, R.4b (lock/unlock) done, R.5 done and merged into `main`; R.6 (page) and R.7 (Postman) open
 Decided with the user (2026-12-23):
 - Two roles, one per user: USER (own files) and ADMIN (manages accounts). **Separation of duties: an admin has no files** (all `/files` endpoints refuse admins) and never sees other people's files, not even names or descriptions, only counts. Whoever wants both uses two accounts.
 - The first admin comes from the server configuration (`.env`: email + first password), created at startup only if there is no admin yet. Never by registering a certain email: emails are not verified, so an attacker could register it first. If the email already belongs to a normal account: don't promote it, log an error. Admins can't make other admins.
@@ -138,6 +149,18 @@ Steps:
 - R.5 — DONE: rule in "Security rules" (Roles). An admin without 2FA can log in and use Settings (to turn it on), every `/admin` request → 403 with a text that says what to do; turning 2FA off closes the area at once. Tests: "2FA is required for admins" in `RoleAccessTests`; the test helper `admin()` sets up 2FA freshly each time.
 - R.6 — admin page.
 - R.7 — Postman folder for the admin (login, stats, list, lock; the 403 demo as Alice exists already), `TESTING.md`, API contract, threat model note.
+
+## Phase Sessions — S.1a DONE, next S.1b, branch `feature/sessions`
+Decided with the user (2026-12-24): 30 minutes without activity, 12 hours at most; no IP addresses in the list (personal data), only browser, system and time; no limit on the number of logins.
+
+Steps:
+- S.1a — DONE: the wrong 2FA codes are counted in the database, not in the HTTP session (sessions in a database can't be locked per session, every request gets its own copy). `V4__add_pending_logins.sql`, port `PendingLoginRepository`, `PendingLoginService` (5 attempts, 5 minutes, expired rows deleted when the next 2FA login starts); the session holds only the random id of the pending login. `PendingTwoFactorLogin` and the session lock are gone. Nothing changed for the user. Proof: `PendingLoginServiceTests` (50 parallel guesses → exactly 5; a read-then-count version let 11 through), all older 2FA tests unchanged.
+- S.1b — sessions in Postgres (Spring Session JDBC, tables in our own Flyway migration): survive a restart. To solve there: whoever can read the table could see active session ids.
+- S.2 — time limits: 30 minutes idle, 12 hours absolute.
+- S.3 — API: list my sessions (never the session id itself), end one, end all others.
+- S.4 — end other sessions automatically: 2FA turned on or off, account locked, later password change.
+- S.5 — the card in Settings (after the design is decided).
+- S.6 — change password.
 
 ## Phase 4 (features) — DONE
 - 4.1 `GET /files` — DONE: the logged-in user's files (owner from the session, never from the request), newest first, as `{id, title, description, createdAt}`; `description` is always present, `null` when empty; never `path` or the owner id (domain record `DocumentSummary` has no such fields). Spring Data derived query `findByUserIdOrderByCreatedAtDescIdDesc`.

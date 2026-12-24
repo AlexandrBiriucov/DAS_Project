@@ -467,7 +467,7 @@ class TwoFactorApiTests {
         var wrong = codeJson(TotpTestCodes.wrongCode(secret));
         var token = csrfToken(client);
 
-        // 20 guesses at the same moment in the same session: without the session lock all 20 would be checked
+        // 20 guesses at the same moment in the same session: without the atomic count in the database all 20 would be checked
         var futures = new ArrayList<CompletableFuture<HttpResponse<byte[]>>>();
         for (int i = 0; i < 20; i++) {
             futures.add(client.sendAsync(postRequest("/auth/2fa/verify", wrong, token), HttpResponse.BodyHandlers.ofByteArray()));
