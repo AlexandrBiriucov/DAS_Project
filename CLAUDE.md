@@ -331,6 +331,12 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
   - Fixed: `oneLine` replaces CR and LF before logging, so we don't depend on the framework alone. Written as two plain `replace` calls: the first version (`replaceAll` with a character class) worked too, but CodeQL doesn't recognize it and kept both alerts open.
   - Proof: `GlobalExceptionHandlerLogTests` (fail without the fix); all alerts closed after the merge (0 open).
 
+- T19 — integer overflow in the page calculation — FOUND by CodeQL (2 high alerts, `AuditLog`, pull request of `feature/login-protection`), not exploitable, HARDENED anyway.
+  - Found: `page * PAGE_SIZE` with a page number from the user. As `int`, a huge page becomes a negative offset and the query fails (500).
+  - Checked: `@Max(1_000_000)` in the controllers already refuses such pages with 400 (tests in `RoleAccessTests`, `SessionListTests`), but CodeQL doesn't know this annotation.
+  - Fixed: `AuditLog.offsetOf` calculates as `long`, which can't overflow here, so the domain doesn't depend on the controller's check.
+  - Proof: `AuditLogTests.aHugePageNumberNeverBecomesANegativeOffset` (fails with `int`).
+
 - ZAP false positive — "SQL injection" on `POST /auth/register` — CAUSE FIXED.
   - Cause: with several validation errors, `GlobalExceptionHandler` returned the first one, but Bean Validation reports violations in no fixed order (a HashSet). The identical request `{"email":"short@test.com AND 1=2 --","password":"1234567"}` returned sometimes "Invalid email", sometimes the password message; ZAP saw the response change with its SQL payload and reported injection. There is no SQL injection: Spring Data queries are parameterized and the request never reaches the database.
   - Fixed: errors are sorted in a fixed order before the first is picked (see the error rule above).

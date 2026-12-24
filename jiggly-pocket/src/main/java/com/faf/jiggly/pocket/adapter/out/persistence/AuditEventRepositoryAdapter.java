@@ -47,7 +47,7 @@ public class AuditEventRepositoryAdapter implements AuditEventRepository {
     }
 
     @Override
-    public List<Activity> findByUser(UserId user, int size, int offset) {
+    public List<Activity> findByUser(UserId user, int size, long offset) {
         return jdbc.sql("""
                 select type, browser, system, actor_id is not null as by_admin, created_at
                 from audit_events
@@ -76,7 +76,7 @@ public class AuditEventRepositoryAdapter implements AuditEventRepository {
     }
 
     @Override
-    public List<SecurityEvent> findByTypes(Set<AuditEventType> types, int size, int offset) {
+    public List<SecurityEvent> findByTypes(Set<AuditEventType> types, int size, long offset) {
         // left join: an event without an account (unknown email) or without an admin must stay in the list
         return jdbc.sql("""
                 select e.type, e.user_id, account.email, e.browser, e.system, admin.email as done_by, e.created_at

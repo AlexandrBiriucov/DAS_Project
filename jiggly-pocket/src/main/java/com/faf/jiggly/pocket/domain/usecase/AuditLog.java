@@ -68,15 +68,14 @@ public class AuditLog {
 
     /** One page of the user's own events, newest first. Page 0 is the first one. */
     public ActivityPage activityOf(UserId user, int page) {
-        int offset = page * PAGE_SIZE;   // how many events to skip
-        List<Activity> events = repository.findByUser(user, PAGE_SIZE, offset);
+        List<Activity> events = repository.findByUser(user, PAGE_SIZE, offsetOf(page));
         int total = repository.countByUser(user);
         return new ActivityPage(events, page, total, pagesFor(total));
     }
 
     /** One page of the security events of all accounts, for admins only. */
     public SecurityEventPage securityEvents(int page) {
-        var events = repository.findByTypes(SHOWN_TO_ADMINS, PAGE_SIZE, page * PAGE_SIZE);
+        var events = repository.findByTypes(SHOWN_TO_ADMINS, PAGE_SIZE, offsetOf(page));
         int total = repository.countByTypes(SHOWN_TO_ADMINS, Instant.EPOCH);   // since 1970: all of them
         return new SecurityEventPage(events, page, total, pagesFor(total));
     }
@@ -84,6 +83,11 @@ public class AuditLog {
     /** Wrong passwords and wrong 2FA codes of the last 24 hours, all accounts together. */
     public int failedLoginsLastDay() {
         return repository.countByTypes(FAILED_LOGINS, clock.instant().minus(Duration.ofDays(1)));
+    }
+
+    /** How many events to skip. Calculated as long: as int, a huge page number would overflow and become negative. */
+    private static long offsetOf(int page) {
+        return (long) page * PAGE_SIZE;
     }
 
     /** Rounded up: 20 events are 1 page, 21 are 2. */

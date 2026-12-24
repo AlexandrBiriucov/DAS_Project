@@ -18,12 +18,12 @@ public interface AuditEventRepository {
     void deleteOlderThan(Instant moment);
 
     /** The newest events first; {@code offset} is the number of events to skip. */
-    List<Activity> findByUser(UserId user, int size, int offset);
+    List<Activity> findByUser(UserId user, int size, long offset);
 
     int countByUser(UserId user);
 
     /** Events of all accounts, only these types, the newest first. */
-    List<SecurityEvent> findByTypes(Set<AuditEventType> types, int size, int offset);
+    List<SecurityEvent> findByTypes(Set<AuditEventType> types, int size, long offset);
 
     /** Counts the events of these types since {@code moment}. */
     int countByTypes(Set<AuditEventType> types, Instant moment);
