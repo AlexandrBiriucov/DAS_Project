@@ -32,10 +32,11 @@ import java.util.Map;
 public class AdminController {
 
     private final AdminService adminService;
-    
+    private final UserSessions userSessions;
 
-    public AdminController(AdminService adminService){
-        this.adminService=adminService;
+    public AdminController(AdminService adminService, UserSessions userSessions) {
+        this.adminService = adminService;
+        this.userSessions = userSessions;
     }
     
 
@@ -82,7 +83,14 @@ public class AdminController {
             return error(HttpStatus.NOT_FOUND, "Not found");
         }
         return switch (adminService.setLocked(admin.userId(), target, locked)) {
-            case DONE -> ResponseEntity.noContent().build();
+            case DONE -> {
+                if (locked) {
+                    // CurrentRoleFilter would refuse them anyway; deleted now, so that a login nobody used
+                    // during the lock doesn't come back to life after unlocking
+                    userSessions.endAll(target);
+                }
+                yield ResponseEntity.noContent().build();
+            }
             case NOT_FOUND -> error(HttpStatus.NOT_FOUND, "Not found");
             case IS_ADMIN -> error(HttpStatus.CONFLICT, "Admin accounts can't be locked or unlocked");
         };

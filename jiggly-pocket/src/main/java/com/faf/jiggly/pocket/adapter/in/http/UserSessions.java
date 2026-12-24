@@ -61,6 +61,11 @@ public class UserSessions {
                 .forEach(repository::deleteById);
     }
 
+    /** Ends every login of this user. */
+    public void endAll(UserId user) {
+        repository.findByPrincipalName(user.asString()).keySet().forEach(repository::deleteById);
+    }
+
     /**
      * What the user (and their browser) sees instead of the session id: its SHA-256. The session id is random, so it
      * can't be calculated back.

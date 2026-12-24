@@ -608,6 +608,21 @@ class RoleAccessTests {
     }
 
     @Test
+    void loginThatWasNotUsedDuringTheLockIsEndedToo() throws Exception {
+        var alice = uniqueEmail();
+        var forgotten = user(alice);
+        var admin = admin();
+        var path = "/admin/users/" + idOf(alice);
+
+        assertThat(admin.send("POST", path + "/lock").statusCode()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("select count(*) from spring_session where principal_name = ?", Integer.class,
+                idOf(alice))).isZero();
+        assertThat(admin.send("POST", path + "/unlock").statusCode()).isEqualTo(204);
+
+        assertThat(forgotten.send("GET", "/files").statusCode()).isEqualTo(401);   // its first request since the lock
+    }
+
+    @Test
     void lockedIsShownOnlyAfterTheCorrectPassword() throws Exception {
         var alice = uniqueEmail();
         user(alice);
@@ -668,11 +683,17 @@ class RoleAccessTests {
         var secret = turnOn2fa(admin);
 
         assertThat(admin.send("GET", "/admin/stats").statusCode()).isEqualTo(200);
-        var refused = thief.send("GET", "/admin/stats");
+        assertThat(thief.send("GET", "/admin/stats").statusCode()).isEqualTo(401);   // thrown out by turning 2FA on
+
+        // second layer: even if such a session were still open, it would have no admin rights without a code
+        var stillOpen = adminWithout2fa();
+        jdbc.update("update users set totp_enabled = true, totp_secret = 'x' where email = 'admin@jiggly.local'");
+        var refused = stillOpen.send("GET", "/admin/stats");
         assertThat(refused.statusCode()).isEqualTo(403);
         assertThat(refused.body()).isEqualTo("{\"error\":\"Log in again with your two-factor code\"}");
 
         // the normal way: password, then code
+        secret = turnOn2fa(adminWithout2fa());
         var phone = new Browser();
         assertThat(phone.json("/auth/login", "admin@jiggly.local", "test-only-admin-password").body()).contains("twoFactorRequired");
         assertThat(phone.send("GET", "/admin/stats").statusCode()).isEqualTo(401);

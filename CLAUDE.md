@@ -151,7 +151,7 @@ Steps:
 - R.6 — admin page.
 - R.7 — Postman folder for the admin (login, stats, list, lock; the 403 demo as Alice exists already), `TESTING.md`, API contract, threat model note.
 
-## Phase Sessions — S.1–S.3 DONE, next S.4, branch `feature/sessions`
+## Phase Sessions — S.1–S.4 DONE, S.5 waits for the design, next S.6, branch `feature/sessions`
 Decided with the user (2026-12-24): 30 minutes without activity, 12 hours at most; no IP addresses in the list (personal data), only browser, system and time; no limit on the number of logins.
 
 Steps:
@@ -159,7 +159,7 @@ Steps:
 - S.1b — DONE: sessions in Postgres (`spring-boot-starter-session-jdbc`, tables from `V5__add_sessions.sql`, `initialize-schema: never`), `SessionConfig` + `SignedSessionCookie` (rules in "Security rules"). `principal_name` is the user id (S.3 lists sessions by it). A new class stored in the session must be added to `ALLOWED_CLASSES`. When Spring Session gets a new version, compare its `schema-postgresql.sql` with V5. Proof: `SessionStorageTests` (second app started on the same database, id from the table refused, foreign class not run), also a real restart of the jar.
 - S.2 — DONE: 30 minutes without a request (`server.servlet.session.timeout`), 12 hours in any case (`jiggly.session-max-age`, checked in `CurrentRoleFilter` against the session's creation time; every login starts a new session, so that is the time of the login). Too old → session ended, 401. Tests: "time limits" in `SessionStorageTests` (they move the stored times back).
 - S.3 — DONE: `SessionController` (`/auth/sessions`) + `UserSessions` (Spring Session's `findByPrincipalName`, so always only the user's own sessions). The id in the list is the SHA-256 of the session id, never the session id itself. `Device` guesses browser and system from the User-Agent at login (fixed names only, never the header; display only, never for security). Tests: `SessionListTests`, `DeviceTests`.
-- S.4 — end other sessions automatically: 2FA turned on or off, account locked, later password change.
+- S.4 — DONE: turning 2FA on or off ends all other logins of the user (`UserSessions.endOthers`, only after success), locking an account ends all its logins right away (`endAll`; `CurrentRoleFilter` stays as the second layer). S.6 must call `endOthers` too. Tests: "other logins" in `TwoFactorApiTests`, `loginThatWasNotUsedDuringTheLockIsEndedToo`.
 - S.5 — the card in Settings (after the design is decided).
 - S.6 — change password.
 
@@ -255,8 +255,8 @@ Logins ("Where you're logged in", every logged-in user, also admins):
 
 2FA settings (logged in):
 - `POST /auth/2fa/setup` (no body) → 200 `{"otpauthUrl","secret"}`. Show the `otpauthUrl` as a QR code drawn in the browser with a library served from `static/` (never an online QR service; the CSP blocks other origins anyway) and the `secret` as text for typing. Don't store the secret anywhere. 409 `{"error":"2FA is already enabled"}`.
-- `POST /auth/2fa/confirm` `{"code"}` → 204 (2FA on); 400 `{"error":"Invalid code"}`, 400 `{"error":"No 2FA setup in progress"}`, 400 for a malformed code.
-- `POST /auth/2fa/disable` `{"password","code"}` → 204 (2FA off); 401 `{"error":"Invalid password or code"}`; 409 `{"error":"2FA is not enabled"}`.
+- `POST /auth/2fa/confirm` `{"code"}` → 204 (2FA on, all other logins of the user are ended); 400 `{"error":"Invalid code"}`, 400 `{"error":"No 2FA setup in progress"}`, 400 for a malformed code.
+- `POST /auth/2fa/disable` `{"password","code"}` → 204 (2FA off, all other logins ended); 401 `{"error":"Invalid password or code"}`; 409 `{"error":"2FA is not enabled"}`.
 - A code works only once: after confirm or a login, the next action needs the app's next code.
 
 Admin (logged in as ADMIN with 2FA; a normal user gets 403 `{"error":"Forbidden"}`; an admin without 2FA 403 `{"error":"Turn on two-factor authentication first"}`, with 2FA on but no code entered in this session 403 `{"error":"Log in again with your two-factor code"}`):

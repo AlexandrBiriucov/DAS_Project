@@ -574,6 +574,9 @@ const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
 (await fetch('/auth/sessions/others', {method: 'DELETE', headers: {'X-XSRF-TOKEN': token}})).status   // 204
 ```
 Reload the other browser → login page. One login only: `DELETE /auth/sessions/<id from the list>`.
+
+Turning 2FA on or off (Settings) does the same automatically: logged in with two browsers, turn on 2FA in one → the other
+one is logged out and needs a code from now on.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).

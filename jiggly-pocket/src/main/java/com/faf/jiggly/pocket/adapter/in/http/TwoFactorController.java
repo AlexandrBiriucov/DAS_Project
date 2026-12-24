@@ -37,13 +37,16 @@ public class TwoFactorController {
     private final UserService userService;
     private final PendingLoginService pendingLoginService;
     private final SessionLogin sessionLogin;
+    private final UserSessions userSessions;
 
     public TwoFactorController(TwoFactorService twoFactorService, UserService userService,
-                               PendingLoginService pendingLoginService, SessionLogin sessionLogin) {
+                               PendingLoginService pendingLoginService, SessionLogin sessionLogin,
+                               UserSessions userSessions) {
         this.twoFactorService = twoFactorService;
         this.userService = userService;
         this.pendingLoginService = pendingLoginService;
         this.sessionLogin = sessionLogin;
+        this.userSessions = userSessions;
     }
 
     public record DisableRequest(
@@ -106,13 +109,15 @@ public class TwoFactorController {
     }
 
     /**
-     * Turns 2FA off: 204. Needs the session, CSRF, the password and a current (not yet used) code.
+     * Turns 2FA off and ends all other logins of this user: 204. Needs the session, CSRF, the password and a current (not yet used) code.
      * Wrong password or code: 401 {"error":"Invalid password or code"}. 2FA not on: 409.
      */
     @PostMapping("/disable")
     public ResponseEntity<Void> disable(@AuthenticationPrincipal AuthenticatedUser user,
-                                        @Valid @RequestBody DisableRequest request) {
+                                        @Valid @RequestBody DisableRequest request,
+                                        HttpServletRequest httpRequest) {
         twoFactorService.disable(user.userId(), request.password(), request.code());
+        userSessions.endOthers(user.userId(), httpRequest.getSession(false).getId());
         return ResponseEntity.noContent().build();
     }
 
@@ -123,13 +128,15 @@ public class TwoFactorController {
         return Map.of("otpauthUrl", setup.otpauthUrl(), "secret", setup.secret());
     }
 
-    /** 204: 2FA is on. Wrong code or nothing pending: 400 (GlobalExceptionHandler). */
+    /** 204: 2FA is on, all other logins of this user are ended. Wrong code or nothing pending: 400 (GlobalExceptionHandler). */
     @PostMapping("/confirm")
     public ResponseEntity<Void> confirm(@AuthenticationPrincipal AuthenticatedUser user,
                                         @Valid @RequestBody CodeRequest request,
                                         HttpServletRequest httpRequest) {
         twoFactorService.confirm(user.userId(), request.code());
         sessionLogin.markTwoFactorPassed(httpRequest);
+        // somebody with only the password may be logged in already: they must not stay in
+        userSessions.endOthers(user.userId(), httpRequest.getSession(false).getId());
         return ResponseEntity.noContent().build();
     }
 }
