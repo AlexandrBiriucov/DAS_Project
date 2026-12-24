@@ -576,6 +576,15 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select e.created_at, u
 The emails come from `users`; the log itself holds only ids. An empty account: failed login with an unknown email.
 `done_by` is filled only if an admin did it.
 
+Recent activity: the same log, but only the user's own events (no page yet, log in and use F12 → Console):
+
+```js
+const a = await (await fetch('/auth/activity?page=0')).json();
+console.table(a.events); a.total + ' events, ' + a.totalPages + ' pages'
+```
+Newest first, 20 per page. `byAdmin` is true if an admin did it (e.g. locked the account); it never says which admin.
+`?page=-1` → 400 "Page must not be negative", after logging out → 401. Log in as somebody else → only their events.
+
 Time limits: 30 minutes without a request, 12 hours in any case. To see the 12 hours without waiting, log in as Alice
 and make her login older, then reload the page → login page:
 
@@ -685,7 +694,7 @@ Run the folders top to bottom (Postman has one cookie jar, so one session at a t
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
 | 2. Alice: files | Upload file (pick a file in Body) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt` |
-| 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401 | as in each request's name |
+| 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401, 401 | as in each request's name |
 | 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
 | 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
 | 6. 2FA (Carol) | see below | as in each request's name |

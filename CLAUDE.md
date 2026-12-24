@@ -165,14 +165,14 @@ Steps:
 - S.5 — two cards in Settings (after the design is decided): "Where you're logged in" and "Change password".
 - S.6 — DONE: `POST /auth/password` (`PasswordController`, `UserService.changePassword`). Needs the current password; same rules as registration, admins at least 16 characters, must differ from the old one. The hash has its own atomic UPDATE (only if it is still the one that was checked) and is `updatable = false`, so a 2FA change saved from an old copy can't bring back the old password. Afterwards: other logins ended, pending 2FA logins cancelled. New for S.3/S.4 too: `UserSessions.endOthers` gives the current session a new id, so a copied cookie of this very session is worthless as well. Tests: "change password" in `SessionListTests`.
 
-## Phase Login protection — L.1–L.3 DONE, next L.4, branch `feature/login-protection`
+## Phase Login protection — L.1–L.4 DONE, next L.5, branch `feature/login-protection`
 Decided with the user (2026-12-24): count per email AND sender, so nobody can lock somebody else out; IP addresses only as a keyed hash, deleted after a day.
 
 Steps:
 - L.1 — DONE: `LoginThrottle` (domain) with three counters in `login_attempts` (`V6__add_login_attempts.sql`): email + sender 5 attempts, then 1, 2, 4, 8, 15 minutes; sender 100, then one per minute; email 200, then one per minute. Checked before the password, narrowest counter first (refused attempts must not fill the others). A correct password resets email + sender and email, but only takes back its own attempt from the sender's counter. 429 with `Retry-After`, the same for unknown emails. `UserService.authenticate` runs BCrypt for unknown emails too (equal time). Tests: `LoginThrottleTests`, `LoginProtectionTests`.
 - L.2 — DONE: `POST /auth/password` and `/auth/2fa/disable` use the same counters as the login (`tryAttempt` / `passwordWasCorrect`; for `disable` a wrong code counts too). 2FA codes at login are also counted over all rounds (`tryCode` / `codeWasCorrect`): 10 per user + sender, 120 per user, then 1 to 15 minutes. **Every new place that checks a password or code must use `LoginThrottle` before the check.** Tests in `LoginThrottleTests`, `SessionListTests`, `TwoFactorApiTests` ("guessing over several rounds").
 - L.3 — DONE: table `audit_events` (`V7__add_audit_events.sql`), enum `AuditEventType`, `AuditLog` (domain), `AuditTrail` (what the controllers call; adds browser and system). Written after the action, only if it really happened; a failure to write never breaks the action (ERROR in the server log). Kept for 90 days. Refused attempts (429) and file actions are not recorded. Tests: "audit log" in `SessionListTests` and `TwoFactorApiTests`, `adminLocksAndUnlocksExactlyOneUser`, `AuditLogTests`.
-- L.4 — API: the user's own "Recent activity".
+- L.4 — DONE (mostly written by the user): `GET /auth/activity` (`ActivityController` → `AuditLog.activityOf`), pages of 20, newest first, user id only from the session. Says that an admin did something (`byAdmin`), never which one. Don't put `@Validated` on a controller class: `@Min`/`@Max` on parameters work without it, with it a bad value gives a 500. Tests: "recent activity" in `SessionListTests`.
 - L.5 — API: security events for the admin.
 
 ## Phase 4 (features) — DONE
@@ -264,6 +264,7 @@ Logins ("Where you're logged in", every logged-in user, also admins):
 - `GET /auth/sessions` → 200 `[{"id","browser","system","loggedInAt","lastActiveAt","current"}]`, the current one first, then the most recently used. `browser`/`system` are names like `Firefox`/`Windows` or `Unknown`.
 - `DELETE /auth/sessions/{id}` → 204 (that device is logged out at once); 404 `{"error":"Not found"}` (also for somebody else's); 409 `{"error":"This is your current login. Log out instead"}`.
 - `DELETE /auth/sessions/others` → 204, ends all logins except this one.
+- `GET /auth/activity?page=0` ("Recent activity", every logged-in user) → 200 `{"events":[{"type","browser","system","byAdmin","createdAt"}],"page","total","totalPages"}`, newest first, 20 per page, empty list after the last page, kept for 90 days; 400 for a negative, too large or non-numeric page. `type` is a name from `AuditEventType` (e.g. `LOGIN_FAILED`): the page turns it into a sentence and shows an unknown name as it is.
 - `POST /auth/password`, `/auth/2fa/disable` and `/auth/2fa/verify` can also answer 429 like the login: show the text.
 - `POST /auth/password` `{"currentPassword","newPassword"}` → 204 (all other logins ended); 401 `{"error":"Current password is wrong"}` (don't send the user to the login page: `redirectOn401: false`); 400 with a text (8–128 characters, 72 bytes, admins 16, must be different).
 - After `POST /auth/password`, `DELETE /auth/sessions/others` and turning 2FA on or off, the session cookie changes: load `/auth/sessions` again, the ids are new.

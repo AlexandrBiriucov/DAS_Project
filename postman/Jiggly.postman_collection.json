@@ -354,6 +354,71 @@
           ]
         },
         {
+          "name": "Recent activity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ]
+            },
+            "description": "Alice's own part of the audit log, newest first, 20 per page. No email, no IP address."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('The wrong password from the request before is on top', () => pm.expect(pm.response.json().events[0].type).to.eql('PASSWORD_CHANGE_FAILED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: recent activity with a negative page -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity?page=-1",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "-1"
+                }
+              ]
+            },
+            "description": "Bad input is a 400 with a fixed text, never a 500."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: admin statistics as a normal user -> 403",
           "request": {
             "method": "GET",
@@ -830,6 +895,35 @@
               ]
             },
             "description": "Not logged in: short JSON error, no redirect."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: recent activity after logout -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ]
+            },
+            "description": "Only for logged-in users."
           },
           "event": [
             {
