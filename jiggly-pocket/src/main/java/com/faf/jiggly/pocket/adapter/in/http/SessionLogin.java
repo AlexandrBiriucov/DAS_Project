@@ -32,6 +32,10 @@ public class SessionLogin {
 
     private static final String TWO_FACTOR_PASSED = "jiggly.twoFactorPassed";
 
+    /** Session attributes: names from {@link Device}. */
+    static final String BROWSER = "jiggly.browser";
+    static final String SYSTEM = "jiggly.system";
+
     private final SecurityContextRepository securityContextRepository;
     private final CsrfTokenRepository csrfTokenRepository;
     private final PendingLoginService pendingLoginService;
@@ -55,6 +59,11 @@ public class SessionLogin {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, request, response);   // stored in the new session
+
+        var device = Device.from(request.getHeader("User-Agent"));   // for the user's list of logins (UserSessions)
+        var session = request.getSession();
+        session.setAttribute(BROWSER, device.browser());
+        session.setAttribute(SYSTEM, device.system());
 
         rotateCsrfToken(request, response);
     }

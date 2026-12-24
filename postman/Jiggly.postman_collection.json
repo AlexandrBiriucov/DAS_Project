@@ -206,6 +206,106 @@
           ]
         },
         {
+          "name": "My logins",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/sessions",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "sessions"
+              ]
+            },
+            "description": "Where Alice is logged in: browser, system, times. The id is not the session id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Exactly one is the current login', () => pm.expect(pm.response.json().filter((l) => l.current).length).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: end a login that isn't mine -> 404",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/sessions/0000",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "sessions",
+                "0000"
+              ]
+            },
+            "description": "An unknown id and somebody else's id give the same answer."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log out everywhere else",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/sessions/others",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "sessions",
+                "others"
+              ]
+            },
+            "description": "Ends all other logins of Alice, this one stays."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: admin statistics as a normal user -> 403",
           "request": {
             "method": "GET",

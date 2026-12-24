@@ -30,7 +30,7 @@ change should keep (or add) the tests that prove it.
 
 ## Structure (hexagonal / ports and adapters) — keep it this way
 `jiggly-pocket/src/main/java/com/faf/jiggly/pocket/`
-- `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `SessionLogin` (the only place that starts a session: full login or pending-2FA marker, both with a new session id and CSRF token), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `CurrentRoleFilter` (role per request), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
+- `adapter/in/http` — REST controllers (`AuthController`, `FileController`, `TwoFactorController` for `/auth/2fa/*`), `SessionLogin` (the only place that starts a session: full login or pending-2FA marker, both with a new session id and CSRF token), `AuthenticatedUser` (session principal; controllers get it via `@AuthenticationPrincipal`), `CurrentRoleFilter` (role per request), `SessionController`/`UserSessions` (list and end own logins), `GlobalExceptionHandler` (all errors → `{"error": "..."}`). HTTP only, no business logic.
 - `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt), `ClockConfig` (`Clock` bean: the only source of "now" for TOTP), `FirstAdminConfig` (runs `FirstAdminService` at every start), `SessionConfig` (Spring Session: signed cookie, allowed classes)
 - `domain/model` — records (`User` incl. `TwoFactor`, `Role` and `locked`, `UserId`, `Role` (USER, ADMIN), `TwoFactor` (encrypted secrets only), `Document`, `DocumentDraft`, `DocumentSummary`)
 - `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file), `TotpService` (RFC 6238: secret, otpauth URL, verify ±1 step in constant time) with the package-private `Base32` codec, `TwoFactorService` (setup/confirm; encrypts secrets with `EncryptionService` before the repository), `PendingLoginService` (between password and 2FA code: 5 attempts, 5 minutes)
@@ -151,14 +151,14 @@ Steps:
 - R.6 — admin page.
 - R.7 — Postman folder for the admin (login, stats, list, lock; the 403 demo as Alice exists already), `TESTING.md`, API contract, threat model note.
 
-## Phase Sessions — S.1 and S.2 DONE, next S.3, branch `feature/sessions`
+## Phase Sessions — S.1–S.3 DONE, next S.4, branch `feature/sessions`
 Decided with the user (2026-12-24): 30 minutes without activity, 12 hours at most; no IP addresses in the list (personal data), only browser, system and time; no limit on the number of logins.
 
 Steps:
 - S.1a — DONE: the wrong 2FA codes are counted in the database, not in the HTTP session (sessions in a database can't be locked per session, every request gets its own copy). `V4__add_pending_logins.sql`, port `PendingLoginRepository`, `PendingLoginService` (5 attempts, 5 minutes, expired rows deleted when the next 2FA login starts); the session holds only the random id of the pending login. `PendingTwoFactorLogin` and the session lock are gone. Nothing changed for the user. Proof: `PendingLoginServiceTests` (50 parallel guesses → exactly 5; a read-then-count version let 11 through), all older 2FA tests unchanged.
 - S.1b — DONE: sessions in Postgres (`spring-boot-starter-session-jdbc`, tables from `V5__add_sessions.sql`, `initialize-schema: never`), `SessionConfig` + `SignedSessionCookie` (rules in "Security rules"). `principal_name` is the user id (S.3 lists sessions by it). A new class stored in the session must be added to `ALLOWED_CLASSES`. When Spring Session gets a new version, compare its `schema-postgresql.sql` with V5. Proof: `SessionStorageTests` (second app started on the same database, id from the table refused, foreign class not run), also a real restart of the jar.
 - S.2 — DONE: 30 minutes without a request (`server.servlet.session.timeout`), 12 hours in any case (`jiggly.session-max-age`, checked in `CurrentRoleFilter` against the session's creation time; every login starts a new session, so that is the time of the login). Too old → session ended, 401. Tests: "time limits" in `SessionStorageTests` (they move the stored times back).
-- S.3 — API: list my sessions (never the session id itself), end one, end all others.
+- S.3 — DONE: `SessionController` (`/auth/sessions`) + `UserSessions` (Spring Session's `findByPrincipalName`, so always only the user's own sessions). The id in the list is the SHA-256 of the session id, never the session id itself. `Device` guesses browser and system from the User-Agent at login (fixed names only, never the header; display only, never for security). Tests: `SessionListTests`, `DeviceTests`.
 - S.4 — end other sessions automatically: 2FA turned on or off, account locked, later password change.
 - S.5 — the card in Settings (after the design is decided).
 - S.6 — change password.
@@ -247,6 +247,11 @@ Auth:
 - `POST /auth/2fa/verify` `{"code":"123456"}` (after `twoFactorRequired`) → 200 `{"id"}` (logged in); 401 `{"error":"Invalid code"}` (stay on the code form; 5 tries); 401 `{"error":"Log in first"}` (expired after 5 minutes, 5 wrong codes, or no password step: go back to the login form); 403 `{"error":"Account locked"}` (locked since the password step: go back to the login form); 400 for anything that isn't 6 digits.
 - `GET /auth/me` → 200 `{"id","email","role","twoFactorEnabled"}` (`role`: `USER` or `ADMIN`); 401 when not logged in.
 - `POST /auth/logout` → 204.
+
+Logins ("Where you're logged in", every logged-in user, also admins):
+- `GET /auth/sessions` → 200 `[{"id","browser","system","loggedInAt","lastActiveAt","current"}]`, the current one first, then the most recently used. `browser`/`system` are names like `Firefox`/`Windows` or `Unknown`.
+- `DELETE /auth/sessions/{id}` → 204 (that device is logged out at once); 404 `{"error":"Not found"}` (also for somebody else's); 409 `{"error":"This is your current login. Log out instead"}`.
+- `DELETE /auth/sessions/others` → 204, ends all logins except this one.
 
 2FA settings (logged in):
 - `POST /auth/2fa/setup` (no body) → 200 `{"otpauthUrl","secret"}`. Show the `otpauthUrl` as a QR code drawn in the browser with a library served from `static/` (never an online QR service; the CSP blocks other origins anyway) and the `secret` as text for typing. Don't store the secret anywhere. 409 `{"error":"2FA is already enabled"}`.

@@ -565,6 +565,15 @@ and make her login older, then reload the page → login page:
 docker compose exec postgres psql -U jiggly -d jiggly -c "update spring_session set creation_time = creation_time - 12*3600*1000 where principal_name = (select id::text from users where email = 'alice@test.com');"
 ```
 For the 30 minutes: the same with `last_access_time = last_access_time - 31*60*1000`.
+
+Where am I logged in: log in as the same user in two browsers, then in one of them (F12 → Console):
+
+```js
+console.table(await (await fetch('/auth/sessions')).json(), ['browser', 'system', 'lastActiveAt', 'current'])
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+(await fetch('/auth/sessions/others', {method: 'DELETE', headers: {'X-XSRF-TOKEN': token}})).status   // 204
+```
+Reload the other browser → login page. One login only: `DELETE /auth/sessions/<id from the list>`.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).
