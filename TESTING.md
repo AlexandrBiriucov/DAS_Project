@@ -557,6 +557,14 @@ in. The stored sessions:
 docker compose exec postgres psql -U jiggly -d jiggly -c "select session_id, principal_name, to_timestamp(last_access_time/1000) as last_access from spring_session where principal_name is not null;"
 ```
 `principal_name` is the user's id. The `session_id` alone doesn't work as a cookie: the real cookie also has a signature.
+
+Time limits: 30 minutes without a request, 12 hours in any case. To see the 12 hours without waiting, log in as Alice
+and make her login older, then reload the page → login page:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "update spring_session set creation_time = creation_time - 12*3600*1000 where principal_name = (select id::text from users where email = 'alice@test.com');"
+```
+For the 30 minutes: the same with `last_access_time = last_access_time - 31*60*1000`.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).

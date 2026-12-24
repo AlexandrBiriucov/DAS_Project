@@ -20,6 +20,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -147,6 +149,40 @@ class SessionStorageTests {
         assertThat(jdbc.queryForObject("select count(*) from spring_session where principal_name = ?", Integer.class,
                 login.userId())).isZero();
         assertThat(me(port, cookie).statusCode()).isEqualTo(401);
+    }
+
+    // ---------- time limits (S.2) ----------
+
+    /** Makes a stored session older instead of waiting: {@code column} is moved into the past. */
+    private void moveBack(Login login, String column, Duration age) {
+        assertThat(jdbc.update("update spring_session set " + column + " = ? where principal_name = ?",   // fixed column names below
+                Instant.now().minus(age).toEpochMilli(), login.userId())).isEqualTo(1);
+    }
+
+    @Test
+    void loginEndsAfterThirtyMinutesWithoutActivity() throws Exception {
+        var login = logIn();
+        moveBack(login, "last_access_time", Duration.ofMinutes(29));
+        assertThat(me(port, login.sessionCookie()).statusCode()).isEqualTo(200);   // and this request counts as activity
+
+        assertThat(jdbc.queryForObject("select last_access_time from spring_session where principal_name = ?", Long.class,
+                login.userId())).isGreaterThan(Instant.now().minusSeconds(60).toEpochMilli());
+
+        moveBack(login, "last_access_time", Duration.ofMinutes(30).plusSeconds(1));
+        assertThat(me(port, login.sessionCookie()).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void loginEndsAfterTwelveHoursEvenIfItIsUsedAllTheTime() throws Exception {
+        var login = logIn();
+        moveBack(login, "creation_time", Duration.ofHours(12).minusMinutes(1));
+        assertThat(me(port, login.sessionCookie()).statusCode()).isEqualTo(200);
+
+        moveBack(login, "creation_time", Duration.ofHours(12));   // last access was just now
+        assertThat(me(port, login.sessionCookie()).statusCode()).isEqualTo(401);
+
+        assertThat(jdbc.queryForObject("select count(*) from spring_session where principal_name = ?", Integer.class,
+                login.userId())).isZero();   // ended, not only refused
     }
 
     @Test
