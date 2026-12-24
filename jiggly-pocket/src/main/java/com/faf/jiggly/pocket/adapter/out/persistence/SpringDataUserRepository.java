@@ -53,4 +53,9 @@ interface SpringDataUserRepository extends JpaRepository<UserJpaEntity, UUID> {
     @Transactional
     @Query("update UserJpaEntity u set u.locked = :locked where u.id = :id and u.role = :role")
     int setLocked(@Param("id") UUID id, @Param("role") Role role, @Param("locked") boolean locked);
+
+    @Modifying
+    @Transactional
+    @Query("update UserJpaEntity u set u.passwordHash = :newHash where u.id = :id and u.passwordHash = :oldHash")
+    int changePasswordHash(@Param("id") UUID id, @Param("oldHash") String oldHash, @Param("newHash") String newHash);
 }

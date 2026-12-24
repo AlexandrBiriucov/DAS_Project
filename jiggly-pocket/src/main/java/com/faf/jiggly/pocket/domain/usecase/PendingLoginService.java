@@ -54,4 +54,9 @@ public class PendingLoginService {
     public boolean finish(UUID id) {
         return repository.delete(id);
     }
+
+    /** After a password change: whoever is at the code step got there with the old password. */
+    public void cancelAll(UserId userId) {
+        repository.deleteAllOf(userId);
+    }
 }

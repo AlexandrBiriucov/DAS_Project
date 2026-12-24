@@ -22,7 +22,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** S.3: GET /auth/sessions, DELETE /auth/sessions/{id}, DELETE /auth/sessions/others. */
+/** S.3: the list of logins (/auth/sessions). S.6: POST /auth/password, which ends the other logins too. */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
@@ -34,6 +34,8 @@ class SessionListTests {
 
     private static final String FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0";
     private static final String PHONE = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36";
+    private static final String PASSWORD = "supersecret123";
+    private static final String NEW_PASSWORD = "a-much-better-password";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Value("${local.server.port}")
@@ -87,7 +89,15 @@ class SessionListTests {
     }
 
     private static String json(String email) {
-        return "{\"email\":\"" + email + "\",\"password\":\"supersecret123\"}";
+        return json(email, PASSWORD);
+    }
+
+    private static String json(String email, String password) {
+        return "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}";
+    }
+
+    private static String change(String currentPassword, String newPassword) {
+        return "{\"currentPassword\":\"" + currentPassword + "\",\"newPassword\":\"" + newPassword + "\"}";
     }
 
     private String newUser() throws Exception {
@@ -210,5 +220,90 @@ class SessionListTests {
                     Instant.now().minus(age).toEpochMilli(), alice)).isEqualTo(1);
             assertThat(laptop.logins().size()).as(column).isEqualTo(1);
         }
+    }
+
+    @Test
+    void aCopiedCookieIsWorthlessAfterEndingOthers() throws Exception {
+        var laptop = logIn(newUser(), FIREFOX);
+        var copied = laptop.cookie("JSESSIONID");   // stolen: the thief is on the same session, not on another one
+
+        assertThat(laptop.status("DELETE", "/auth/sessions/others")).isEqualTo(204);
+
+        assertThat(laptop.cookie("JSESSIONID")).isNotEqualTo(copied);
+        assertThat(laptop.status("GET", "/auth/me")).isEqualTo(200);
+        try (var thief = HttpClient.newHttpClient()) {
+            assertThat(thief.send(HttpRequest.newBuilder(laptop.uri("/auth/me")).header("Cookie", "JSESSIONID=" + copied).build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
+        }
+    }
+
+    // ---------- change password (S.6) ----------
+
+    @Test
+    void changedPasswordWorksAtOnceAndOtherDevicesAreLoggedOut() throws Exception {
+        var alice = newUser();
+        var laptop = logIn(alice, FIREFOX);
+        var phone = logIn(alice, PHONE);
+        var bob = logIn(newUser(), PHONE);
+
+        var response = laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD));
+
+        assertThat(response.statusCode()).isEqualTo(204);
+        assertThat(response.body()).isEmpty();
+        assertThat(laptop.status("GET", "/auth/me")).isEqualTo(200);
+        assertThat(phone.status("GET", "/auth/me")).isEqualTo(401);
+        assertThat(bob.status("GET", "/auth/me")).isEqualTo(200);
+        assertThat(new Browser(PHONE).send("POST", "/auth/login", json(alice, PASSWORD)).statusCode()).isEqualTo(401);
+        assertThat(new Browser(PHONE).send("POST", "/auth/login", json(alice, NEW_PASSWORD)).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void refusedPasswordChangeChangesNothing() throws Exception {
+        var alice = newUser();
+        var laptop = logIn(alice, FIREFOX);
+        var phone = logIn(alice, PHONE);
+        record Case(String json, int status, String error) {}
+
+        for (var c : List.of(
+                new Case(change("wrong-password", NEW_PASSWORD), 401, "Current password is wrong"),
+                new Case(change("wrong-password", "wrong-password"), 401, "Current password is wrong"),
+                new Case(change(PASSWORD, PASSWORD), 400, "The new password must be different"),
+                new Case(change(PASSWORD, "short"), 400, "New password must be 8 to 128 characters"),
+                new Case(change(PASSWORD, "x".repeat(129)), 400, "New password must be 8 to 128 characters"),
+                new Case(change(PASSWORD, "\u00fc".repeat(40)), 400, "Password must be at most 72 bytes"),
+                new Case("{\"newPassword\":\"" + NEW_PASSWORD + "\"}", 400, "Current password is required"),
+                new Case("{\"currentPassword\":\"" + PASSWORD + "\"}", 400, "New password is required"))) {
+            var response = laptop.send("POST", "/auth/password", c.json());
+            assertThat(response.statusCode()).as(c.error()).isEqualTo(c.status());
+            assertThat(response.body()).isEqualTo("{\"error\":\"" + c.error() + "\"}");
+        }
+
+        assertThat(phone.status("GET", "/auth/me")).isEqualTo(200);   // nobody was logged out
+        assertThat(new Browser(PHONE).send("POST", "/auth/login", json(alice, PASSWORD)).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void passwordChangeNeedsLoginAndCsrfToken() throws Exception {
+        assertThat(new Browser(FIREFOX).send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD)).statusCode()).isEqualTo(401);
+
+        var alice = newUser();
+        var laptop = logIn(alice, FIREFOX);
+        var withoutToken = laptop.client.send(HttpRequest.newBuilder(laptop.uri("/auth/password"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(change(PASSWORD, NEW_PASSWORD))).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(withoutToken.statusCode()).isEqualTo(403);
+        assertThat(new Browser(PHONE).send("POST", "/auth/login", json(alice, PASSWORD)).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void adminPasswordMustStayLong() throws Exception {
+        var admin = newUser();
+        jdbc.update("update users set role = 'ADMIN' where email = ?", admin);
+        var browser = logIn(admin, FIREFOX);
+
+        var tooShort = browser.send("POST", "/auth/password", change(PASSWORD, "fifteen-chars-x"));
+        assertThat(tooShort.statusCode()).isEqualTo(400);
+        assertThat(tooShort.body()).isEqualTo("{\"error\":\"An admin password must have at least 16 characters\"}");
+        assertThat(browser.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD)).statusCode()).isEqualTo(204);
     }
 }

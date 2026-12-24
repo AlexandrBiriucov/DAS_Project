@@ -306,6 +306,54 @@
           ]
         },
         {
+          "name": "Demo: change password with a wrong current password -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/password",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "password"
+              ]
+            },
+            "description": "Being logged in is not enough to change the password. Nothing changes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"wrong-password\",\n  \"newPassword\": \"a-much-better-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Says what is wrong', () => pm.expect(pm.response.json().error).to.eql('Current password is wrong'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: admin statistics as a normal user -> 403",
           "request": {
             "method": "GET",

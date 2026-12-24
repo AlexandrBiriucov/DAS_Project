@@ -727,6 +727,22 @@ class TwoFactorApiTests {
         assertThat(get(laptop, "/auth/me").statusCode()).isEqualTo(200);
     }
 
+    @Test
+    void passwordChangeCancelsALoginThatWaitsForTheCode() throws Exception {
+        var email = uniqueEmail();
+        var laptop = loggedInClient(email);
+        var secret = enable2fa(laptop);
+        var intruder = newClient();   // knows the old password
+        assertThat(body(post(intruder, "/auth/login", credentials(email)))).contains("twoFactorRequired");
+
+        assertThat(post(laptop, "/auth/password", "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"a-new-password\"}")
+                .statusCode()).isEqualTo(204);
+
+        var response = post(intruder, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(body(response)).isEqualTo("{\"error\":\"Log in first\"}");
+    }
+
     // ---------- helpers ----------
 
     private String setupSecret(HttpClient client) throws Exception {

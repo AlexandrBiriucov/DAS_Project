@@ -24,4 +24,6 @@ public interface PendingLoginRepository {
     boolean delete(UUID id);
 
     void deleteExpired(Instant now);
+
+    void deleteAllOf(UserId userId);
 }

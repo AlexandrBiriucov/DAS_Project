@@ -32,7 +32,7 @@ public class SessionController {
     /** "Log out everywhere else": 204, also if there is no other login. */
     @DeleteMapping("/others")
     public ResponseEntity<Void> endOthers(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest request) {
-        userSessions.endOthers(user.userId(), currentSessionId(request));
+        userSessions.endOthers(user.userId(), request);
         return ResponseEntity.noContent().build();
     }
 

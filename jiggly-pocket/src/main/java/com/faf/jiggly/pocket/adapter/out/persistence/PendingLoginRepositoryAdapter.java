@@ -42,4 +42,9 @@ public class PendingLoginRepositoryAdapter implements PendingLoginRepository {
     public void deleteExpired(Instant now) {
         jpa.deleteExpired(now);
     }
+
+    @Override
+    public void deleteAllOf(UserId userId) {
+        jpa.deleteAllOf(userId.id());
+    }
 }

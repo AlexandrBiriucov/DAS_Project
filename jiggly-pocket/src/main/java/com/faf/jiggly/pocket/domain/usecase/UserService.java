@@ -1,8 +1,11 @@
 package com.faf.jiggly.pocket.domain.usecase;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -13,6 +16,8 @@ import java.util.UUID;
 
 @Service
 public class UserService {
+    private static final Logger LOG = LoggerFactory.getLogger(UserService.class);
+
     /** BCrypt only uses the first 72 bytes, and Spring Security rejects longer input. */
     static final int BCRYPT_MAX_BYTES = 72;
 
@@ -58,6 +63,35 @@ public class UserService {
     /** Password re-check for sensitive actions (e.g. turning 2FA off) by an already logged-in user. */
     public boolean passwordMatches(User user, String rawPassword) {
         return !tooLongForBcrypt(rawPassword) && passwordEncoder.matches(rawPassword, user.passwordHash());
+    }
+
+    /**
+     * Returns false (and changes nothing) if the current password is wrong.
+     *
+     * @throws InvalidPasswordException the new password can't be used
+     */
+    public boolean changePassword(UserId id, String currentPassword, String newPassword) {
+        var user = userRepository.findById(id).orElseThrow(() -> new IllegalStateException("User not found"));
+        if (!passwordMatches(user, currentPassword)) {
+            LOG.info("Password change refused for user {}", id.asString());
+            return false;
+        }
+        if (tooLongForBcrypt(newPassword)) {
+            throw new InvalidPasswordException("Password must be at most " + BCRYPT_MAX_BYTES + " bytes");
+        }
+        if (user.role() == Role.ADMIN && newPassword.length() < FirstAdminService.MIN_PASSWORD_LENGTH) {
+            throw new InvalidPasswordException("An admin password must have at least "
+                    + FirstAdminService.MIN_PASSWORD_LENGTH + " characters");
+        }
+        if (newPassword.equals(currentPassword)) {
+            throw new InvalidPasswordException("The new password must be different");
+        }
+        // only if the stored hash is still the one just checked: of two parallel changes, only one wins
+        var changed = userRepository.changePasswordHash(id, user.passwordHash(), passwordEncoder.encode(newPassword));
+        if (changed) {
+            LOG.info("Password changed for user {}", id.asString());
+        }
+        return changed;
     }
 
     private static String normalize(String email) {

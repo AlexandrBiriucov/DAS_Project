@@ -117,7 +117,7 @@ public class TwoFactorController {
                                         @Valid @RequestBody DisableRequest request,
                                         HttpServletRequest httpRequest) {
         twoFactorService.disable(user.userId(), request.password(), request.code());
-        userSessions.endOthers(user.userId(), httpRequest.getSession(false).getId());
+        userSessions.endOthers(user.userId(), httpRequest);
         return ResponseEntity.noContent().build();
     }
 
@@ -136,7 +136,7 @@ public class TwoFactorController {
         twoFactorService.confirm(user.userId(), request.code());
         sessionLogin.markTwoFactorPassed(httpRequest);
         // somebody with only the password may be logged in already: they must not stay in
-        userSessions.endOthers(user.userId(), httpRequest.getSession(false).getId());
+        userSessions.endOthers(user.userId(), httpRequest);
         return ResponseEntity.noContent().build();
     }
 }

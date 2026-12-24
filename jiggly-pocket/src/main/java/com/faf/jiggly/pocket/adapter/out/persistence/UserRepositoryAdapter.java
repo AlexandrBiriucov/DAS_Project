@@ -118,6 +118,11 @@ public class UserRepositoryAdapter implements UserRepository {
         return jpa.setLocked(id.id(), Role.USER, locked) == 1;
     }
 
+    @Override
+    public boolean changePasswordHash(UserId id, String oldHash, String newHash) {
+        return jpa.changePasswordHash(id.id(), oldHash, newHash) == 1;
+    }
+
     private static UserJpaEntity toEntity(User user) {
         var twoFactor = user.twoFactor();
         return UserJpaEntity.newUser(user.id().id(), user.email(), user.passwordHash(),

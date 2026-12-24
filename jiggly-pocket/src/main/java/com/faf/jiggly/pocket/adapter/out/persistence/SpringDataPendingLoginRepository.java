@@ -36,4 +36,9 @@ interface SpringDataPendingLoginRepository extends JpaRepository<PendingLoginJpa
     @Transactional
     @Query("delete from PendingLoginJpaEntity p where p.expiresAt <= :now")
     void deleteExpired(@Param("now") Instant now);
+
+    @Modifying
+    @Transactional
+    @Query("delete from PendingLoginJpaEntity p where p.userId = :userId")
+    void deleteAllOf(@Param("userId") UUID userId);
 }

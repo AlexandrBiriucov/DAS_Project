@@ -53,4 +53,7 @@ public interface UserRepository {
      * Returns false if there is no such normal user.
      */
     boolean setLocked(UserId id, boolean locked);
+
+    /** Atomic: changes the hash only if it is still {@code oldHash}. Changes nothing else. */
+    boolean changePasswordHash(UserId id, String oldHash, String newHash);
 }

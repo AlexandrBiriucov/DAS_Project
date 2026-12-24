@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
 import com.faf.jiggly.pocket.domain.model.UserId;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
@@ -54,11 +55,16 @@ public class UserSessions {
         return sessionId.isPresent();
     }
 
-    /** Ends all logins of this user except the current one. */
-    public void endOthers(UserId user, String currentSessionId) {
+    /**
+     * Ends all logins of this user except the current one. The current one gets a new session id: if somebody copied
+     * this cookie, they are on the same session, and only a new id throws them out.
+     */
+    public void endOthers(UserId user, HttpServletRequest request) {
+        var currentSessionId = request.getSession(false).getId();
         repository.findByPrincipalName(user.asString()).keySet().stream()
                 .filter(id -> !id.equals(currentSessionId))
                 .forEach(repository::deleteById);
+        request.changeSessionId();
     }
 
     /** Ends every login of this user. */

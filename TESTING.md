@@ -65,7 +65,7 @@ $b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create
 JIGGLY_ADMIN_EMAIL=admin@jiggly.local
 JIGGLY_ADMIN_PASSWORD=<the generated password>
 ```
-Save the password in a password manager: there is no "change password" yet. Then start the app and look at the log:
+Save the password in a password manager; you can change it after the first login. Then start the app and look at the log:
 
 | Situation | Log |
 |---|---|
@@ -577,6 +577,16 @@ Reload the other browser → login page. One login only: `DELETE /auth/sessions/
 
 Turning 2FA on or off (Settings) does the same automatically: logged in with two browsers, turn on 2FA in one → the other
 one is logged out and needs a code from now on.
+
+Change the password (no page yet, F12 → Console; type your own passwords, they are only sent to our server):
+
+```js
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+(await fetch('/auth/password', {method: 'POST', headers: {'X-XSRF-TOKEN': token, 'Content-Type': 'application/json'},
+  body: JSON.stringify({currentPassword: 'OLD', newPassword: 'NEW'})})).status   // 204
+```
+Wrong current password → 401, too short → 400 (admins need 16 characters). Other browsers of this user are logged out,
+the old password doesn't work any more.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).
