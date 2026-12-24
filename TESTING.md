@@ -169,7 +169,7 @@ Then build and start the app (keep this window open):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
-`Successfully applied 5 migrations`; later starts log `Schema "public" is up to date`.
+`Successfully applied 6 migrations`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
 
 **Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
@@ -547,7 +547,7 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 5, all `t`. From V4 also
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 6, all `t`. From V4 also
 `pending_logins`: logins that still wait for the 2FA code, with the number of codes tried (5 at most).
 
 Sessions (from V5, table `spring_session`): log in, stop the app (Ctrl+C), start it again, reload the page → still logged
@@ -557,6 +557,15 @@ in. The stored sessions:
 docker compose exec postgres psql -U jiggly -d jiggly -c "select session_id, principal_name, to_timestamp(last_access_time/1000) as last_access from spring_session where principal_name is not null;"
 ```
 `principal_name` is the user's id. The `session_id` alone doesn't work as a cookie: the real cookie also has a signature.
+
+Too many wrong passwords: on the login page, type a wrong password 5 times → `Invalid credentials`; from the 6th try on
+`Too many attempts. Try again in 1 minute`, also with the correct password. Another email, or another device in the
+network, can still log in. What is stored (only hashes, no email, no IP address):
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select left(key, 12) as key, attempts, blocked_until from login_attempts;"
+```
+Don't want to wait: `docker compose exec postgres psql -U jiggly -d jiggly -c "delete from login_attempts;"`
 
 Time limits: 30 minutes without a request, 12 hours in any case. To see the 12 hours without waiting, log in as Alice
 and make her login older, then reload the page → login page:

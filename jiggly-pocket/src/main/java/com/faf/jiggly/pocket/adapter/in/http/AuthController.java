@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.usecase.LoginThrottle;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -11,6 +12,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Duration;
 import java.util.Map;
 
 @RestController
@@ -35,13 +38,16 @@ public class AuthController {
     static final String ACCOUNT_LOCKED = "Account locked";
 
     private final UserService userService;
+    private final LoginThrottle loginThrottle;
     private final SessionLogin sessionLogin;
     private final CsrfTokenRepository csrfTokenRepository;
 
     public AuthController(UserService userService,
+                          LoginThrottle loginThrottle,
                           SessionLogin sessionLogin,
                           CsrfTokenRepository csrfTokenRepository) {
         this.userService = userService;
+        this.loginThrottle = loginThrottle;
         this.sessionLogin = sessionLogin;
         this.csrfTokenRepository = csrfTokenRepository;
     }
@@ -97,11 +103,20 @@ public class AuthController {
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request,
                                    HttpServletRequest httpRequest,
                                    HttpServletResponse httpResponse) {
+        // the address of the connection, never a header like X-Forwarded-For: anybody can write anything into that
+        var ip = httpRequest.getRemoteAddr();
+        var wait = loginThrottle.tryAttempt(request.email(), ip);
+        if (wait.isPresent()) {
+            return tooManyAttempts(wait.get());
+        }
+
         var user = userService.authenticate(request.email(), request.password());
         if (user.isEmpty()) {
             // same answer for unknown email and wrong password
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid credentials"));
         }
+
+        loginThrottle.passwordWasCorrect(request.email(), ip);
 
         var userId = user.get().id().asString();
         if (user.get().locked()) {
@@ -119,6 +134,15 @@ public class AuthController {
         // new session (session fixation), user in the security context, new CSRF token
         sessionLogin.logIn(userId, httpRequest, httpResponse);
         return ResponseEntity.ok(Map.of("id", userId));
+    }
+
+    /** 429 for existing and unknown emails alike. The password was not checked. */
+    static ResponseEntity<Map<String, String>> tooManyAttempts(Duration wait) {
+        LOG.warn("Login refused: too many attempts");   // never the email or the IP address
+        var minutes = Math.max(1, (wait.toSeconds() + 59) / 60);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1, wait.toSeconds())))
+                .body(Map.of("error", "Too many attempts. Try again in " + minutes + (minutes == 1 ? " minute" : " minutes")));
     }
 
     @PostMapping("/logout")

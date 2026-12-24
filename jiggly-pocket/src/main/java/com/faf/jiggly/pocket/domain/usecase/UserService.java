@@ -24,9 +24,13 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
+    /** Hash of a random password nobody knows, see {@link #authenticate}. */
+    private final String hashOfNobody;
+
     public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.hashOfNobody = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
     public User register(String email, String rawPassword) {
@@ -47,8 +51,10 @@ public class UserService {
         if (tooLongForBcrypt(rawPassword)) {
             return Optional.empty();   // no stored password can be this long
         }
-        return userRepository.findByEmail(normalize(email))
-                .filter(user -> passwordEncoder.matches(rawPassword, user.passwordHash()));
+        var user = userRepository.findByEmail(normalize(email));
+        // BCrypt runs for unknown emails too: a faster answer would tell which emails have an account
+        var matches = passwordEncoder.matches(rawPassword, user.map(User::passwordHash).orElse(hashOfNobody));
+        return user.filter(u -> matches);
     }
 
     public Optional<User> findById(UserId id) {
@@ -94,7 +100,7 @@ public class UserService {
         return changed;
     }
 
-    private static String normalize(String email) {
+    static String normalize(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }
 

@@ -20,7 +20,7 @@ change should keep (or add) the tests that prove it.
 
 ## Stack
 - Java 25, Spring Boot 4.1.4, Maven multi-module (parent `pom.xml`, module `jiggly-pocket`); versions come from Spring Boot's BOM
-- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Spring Session JDBC, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`; `V3__add_roles.sql`: `role`, `locked` on `users`; `V4__add_pending_logins.sql`: `pending_logins`; `V5__add_sessions.sql`: `spring_session*`)
+- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Spring Session JDBC, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`; `V3__add_roles.sql`: `role`, `locked` on `users`; `V4__add_pending_logins.sql`: `pending_logins`; `V5__add_sessions.sql`: `spring_session*`; `V6__add_login_attempts.sql`: `login_attempts`)
 - Docker (`jiggly-pocket/Dockerfile`, `compose.yaml`): services `postgres` and `jiggly-pocket` (app on `http://localhost:8081`); named volumes `postgres-data` and `uploads`
 - Tests: JUnit 5 + Testcontainers. All `@SpringBootTest` tests import `TestcontainersConfiguration` (Postgres 17, `@ServiceConnection`), so **Docker Desktop must be running to run the tests**.
 - Run tests: `mvn -pl jiggly-pocket -am test` (Windows: `.\mvnw.cmd -pl jiggly-pocket -am test`)
@@ -34,7 +34,7 @@ change should keep (or add) the tests that prove it.
 - `config` — `SecurityConfig` (filter chain: deny by default, CSRF cookie, headers, 401/403 JSON), `PasswordConfig` (BCrypt), `ClockConfig` (`Clock` bean: the only source of "now" for TOTP), `FirstAdminConfig` (runs `FirstAdminService` at every start), `SessionConfig` (Spring Session: signed cookie, allowed classes)
 - `domain/model` — records (`User` incl. `TwoFactor`, `Role` and `locked`, `UserId`, `Role` (USER, ADMIN), `TwoFactor` (encrypted secrets only), `Document`, `DocumentDraft`, `DocumentSummary`)
 - `domain/usecase` — logic: `UserService` (BCrypt), `DocumentService`, `FileValidator` (Tika, checks real bytes), `EncryptionService` (AES-256-GCM, random 12-byte IV per file), `TotpService` (RFC 6238: secret, otpauth URL, verify ±1 step in constant time) with the package-private `Base32` codec, `TwoFactorService` (setup/confirm; encrypts secrets with `EncryptionService` before the repository), `PendingLoginService` (between password and 2FA code: 5 attempts, 5 minutes)
-- `domain/port` — interfaces the domain depends on (`UserRepository`, `DocumentRepository`, `PendingLoginRepository`, `FileStorage`). The domain knows nothing about JPA or Postgres.
+- `domain/port` — interfaces the domain depends on (`UserRepository`, `DocumentRepository`, `PendingLoginRepository`, `LoginAttemptRepository`, `FileStorage`). The domain knows nothing about JPA or Postgres.
 - `adapter/out/persistence` — Postgres implementations of the repository ports:
   - JPA entities `UserJpaEntity`, `DocumentJpaEntity` (implement `Persistable`, so a new row is always an INSERT, never a merge)
   - Spring Data repositories `SpringDataUserRepository`, `SpringDataDocumentRepository` (package-private, used only by the adapters)
@@ -47,6 +47,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 ## Security rules already in place — do not weaken
 - Passwords: BCrypt only. Changing it needs the current one and ends all other logins, also a copied cookie of the current one. Never log passwords, file contents or keys.
 - Session regenerated on login (session fixation); cookie HttpOnly + SameSite=Strict.
+- Login attempts are limited per email + sender, per sender and per email (`LoginThrottle`): count first (one atomic statement), then check the password. The sender is `getRemoteAddr()`, never a header like `X-Forwarded-For` (anybody can fake it). Emails and IP addresses are stored only as HMAC (`KeyedHash`) and deleted after a day; neither is ever logged. The answers and the time needed don't tell whether an account exists.
 - Sessions are stored in Postgres (`spring_session*`). The cookie is `id.signature` (HMAC-SHA256, key derived from `JIGGLY_ENCRYPTION_KEY`, constant-time check), so the ids in the table are worthless without the key. Session data is Java-serialized: only the classes in `SessionConfig.ALLOWED_CLASSES` are ever read back; unreadable data counts as "not logged in", never a 500. A login ends after 30 minutes without a request and after 12 hours in any case.
 - Roles: the session holds only the user id, **no rights**. `CurrentRoleFilter` (right before the access rules) reads the role from the database on every request, so a change takes effect at once and a skipped filter means no rights (fail safe); a deleted or locked account gets 401 and its session is ended (it doesn't come back after unlocking). Login and the 2FA code step refuse a locked account with 403 `{"error":"Account locked"}`, only after the correct password; a wrong password gives the same 401 as for everyone. `/files/**` only for USER, `/admin/**` only for ADMIN **with 2FA**: the authority `TWO_FACTOR` (`CurrentRoleFilter`) needs 2FA on AND a code entered in this session (`SessionLogin.markTwoFactorPassed`, at verify and confirm), so a session from before 2FA was turned on gets no admin rights; in two layers: `SecurityConfig` and `@PreAuthorize` on the controller (every new admin controller needs the same one as `AdminController`). Wrong role → 403 `{"error":"Forbidden"}`. The frontend uses the role only to show the right pages.
 - Spring Security: only `POST /auth/register`, `POST /auth/login`, `POST /auth/2fa/verify` (needs the pending-2FA marker), `GET /auth/csrf` (and `/error`) are public, plus `GET` on the frontend files (explicit list `SecurityConfig.PUBLIC_STATIC_FILES`, never `/**`; served from `resources/static`); everything else needs login (401 JSON, never a redirect). Frontend files are readable by anyone, so never put secrets or user data in them, and never create `static/auth` or `static/files` (API paths).
@@ -97,10 +98,10 @@ After the last presentation the mentor asked for much more: a complete, "normal"
 Every feature, when it's done, includes: tests (incl. the security checks), Postman requests + "Demo: ..." requests, the API contract section and `TESTING.md` updated, the frontend page/part in `static/` (same rules as Phase 5), a threat model note (which threats it adds or closes), and a short explanation the user can present. New database columns or tables go in a new Flyway migration (`V3__...`, never edit applied ones). One git branch per feature, from an up-to-date `main` (the user creates it).
 
 **Agreed order (2026-12-24), security and visible features alternate.** It replaces the order of the older, more detailed list below, whose descriptions still apply:
-1. Sessions + change password — IN PROGRESS, see "Phase Sessions"
+1. Sessions + change password — backend DONE and merged, Settings cards (S.5) open, see "Phase Sessions"
 2. Small package: choose several file types at once in the filter tiles (browser only), rename, sort (name, date), favourites (pinned at the top), select several files (delete, download as ZIP)
 3. Admin page (R.6; mockup shown, version A "rows like My files" suggested, design postponed: the teammate looks for a template) and R.7
-4. Login protection: rate limiting + audit log ("Recent activity")
+4. Login protection: rate limiting + audit log ("Recent activity") — IN PROGRESS (moved forward, needs no design), see "Phase Login protection"
 5. Preview (5.13) and own folders (one level only, no folders in folders; a file is in one folder or none; the server checks that file AND folder belong to the user)
 6. Sharing
 7. HTTPS + deployment + CD
@@ -151,7 +152,7 @@ Steps:
 - R.6 — admin page.
 - R.7 — Postman folder for the admin (login, stats, list, lock; the 403 demo as Alice exists already), `TESTING.md`, API contract, threat model note.
 
-## Phase Sessions — S.1–S.4 and S.6 DONE (backend complete), S.5 waits for the design, branch `feature/sessions`
+## Phase Sessions — S.1–S.4 and S.6 DONE (backend complete), merged into `main`; S.5 waits for the design
 Decided with the user (2026-12-24): 30 minutes without activity, 12 hours at most; no IP addresses in the list (personal data), only browser, system and time; no limit on the number of logins.
 
 Steps:
@@ -162,6 +163,16 @@ Steps:
 - S.4 — DONE: turning 2FA on or off ends all other logins of the user (`UserSessions.endOthers`, only after success), locking an account ends all its logins right away (`endAll`; `CurrentRoleFilter` stays as the second layer). S.6 must call `endOthers` too. Tests: "other logins" in `TwoFactorApiTests`, `loginThatWasNotUsedDuringTheLockIsEndedToo`.
 - S.5 — two cards in Settings (after the design is decided): "Where you're logged in" and "Change password".
 - S.6 — DONE: `POST /auth/password` (`PasswordController`, `UserService.changePassword`). Needs the current password; same rules as registration, admins at least 16 characters, must differ from the old one. The hash has its own atomic UPDATE (only if it is still the one that was checked) and is `updatable = false`, so a 2FA change saved from an old copy can't bring back the old password. Afterwards: other logins ended, pending 2FA logins cancelled. New for S.3/S.4 too: `UserSessions.endOthers` gives the current session a new id, so a copied cookie of this very session is worthless as well. Tests: "change password" in `SessionListTests`.
+
+## Phase Login protection — L.1 DONE, next L.2, branch `feature/login-protection`
+Decided with the user (2026-12-24): count per email AND sender, so nobody can lock somebody else out; IP addresses only as a keyed hash, deleted after a day.
+
+Steps:
+- L.1 — DONE: `LoginThrottle` (domain) with three counters in `login_attempts` (`V6__add_login_attempts.sql`): email + sender 5 attempts, then 1, 2, 4, 8, 15 minutes; sender 100, then one per minute; email 200, then one per minute. Checked before the password, narrowest counter first (refused attempts must not fill the others). A correct password resets email + sender and email, but only takes back its own attempt from the sender's counter. 429 with `Retry-After`, the same for unknown emails. `UserService.authenticate` runs BCrypt for unknown emails too (equal time). Tests: `LoginThrottleTests`, `LoginProtectionTests`.
+- L.2 — the same for `POST /auth/password` (and `disable`) and for new rounds of 2FA codes.
+- L.3 — audit log: logins, failed logins, password and 2FA changes, locks.
+- L.4 — API: the user's own "Recent activity".
+- L.5 — API: security events for the admin.
 
 ## Phase 4 (features) — DONE
 - 4.1 `GET /files` — DONE: the logged-in user's files (owner from the session, never from the request), newest first, as `{id, title, description, createdAt}`; `description` is always present, `null` when empty; never `path` or the owner id (domain record `DocumentSummary` has no such fields). Spring Data derived query `findByUserIdOrderByCreatedAtDescIdDesc`.
@@ -243,7 +254,7 @@ CSRF (needed for every POST and DELETE, including register and login):
 
 Auth:
 - `POST /auth/register` `{"email","password"}` → 201 `{"id"}`; 400 (validation: email max 254, password 8–128 characters and at most 72 bytes); 409 `{"error":"Email already registered"}`.
-- `POST /auth/login` `{"email","password"}` → 200 `{"id"}` (logged in), or 200 `{"twoFactorRequired":true}` (2FA on: NOT logged in yet, show the code form); 401 `{"error":"Invalid credentials"}`; 403 `{"error":"Account locked"}` (correct password, but an admin locked the account).
+- `POST /auth/login` `{"email","password"}` → 200 `{"id"}` (logged in), or 200 `{"twoFactorRequired":true}` (2FA on: NOT logged in yet, show the code form); 401 `{"error":"Invalid credentials"}`; 403 `{"error":"Account locked"}` (correct password, but an admin locked the account); 429 `{"error":"Too many attempts. Try again in 2 minutes"}` with a `Retry-After` header (seconds): show the text.
 - `POST /auth/2fa/verify` `{"code":"123456"}` (after `twoFactorRequired`) → 200 `{"id"}` (logged in); 401 `{"error":"Invalid code"}` (stay on the code form; 5 tries); 401 `{"error":"Log in first"}` (expired after 5 minutes, 5 wrong codes, or no password step: go back to the login form); 403 `{"error":"Account locked"}` (locked since the password step: go back to the login form); 400 for anything that isn't 6 digits.
 - `GET /auth/me` → 200 `{"id","email","role","twoFactorEnabled"}` (`role`: `USER` or `ADMIN`); 401 when not logged in.
 - `POST /auth/logout` → 204.
@@ -280,7 +291,9 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 - The app port 8081 is published on all network interfaces, over plain HTTP, until Phase 6 (nginx + HTTPS, only nginx exposed).
 - Changing `JIGGLY_ENCRYPTION_KEY` also ends all sessions (the cookie signature depends on it).
 - The email check is loose: the standard `@Email` accepts odd values, e.g. `bob@test.com'`, `bob@test.com0w45pz4p`, `zj{@3079*7459}zj` (registered by the ZAP active scan). Harmless today (parameterized queries store them as plain data, JSON responses, the frontend must use `textContent`), but to do in Phase 7: a stricter rule (e.g. a `@Pattern` allowlist for the local part and a real domain with a dot and a letters-only TLD), with tests for these ZAP values; existing odd accounts stay in the database and can still log in.
-- The current password (`POST /auth/password`) and the login password can be guessed without a limit until login protection (rate limiting) is built.
+- The current password (`POST /auth/password`) can be guessed without a limit from an open session until L.2.
+- In Docker (port 8081) and later behind nginx, all clients may reach the app with the same IP address, so they count as one sender. With nginx (HTTPS phase): take the address from nginx only (`server.forward-headers-strategy` plus trusted proxy), otherwise the limit per sender hits everyone.
+- Attackers with many computers can slow down the login of one account for everybody (after 200 attempts one per minute); the price for limiting them at all.
 - Until the first admin has turned on 2FA, the admin password alone is enough: whoever has it could set up 2FA with their own phone. So turn it on right after the first login; there are no recovery codes, a lost phone means resetting 2FA in the database.
 - 2FA attempt limit is per password step: someone who knows the password can log in again for 5 new guesses (about 15 in a million per round, 3 codes are valid at a time). Login rate limiting (Phase 7) closes this; until then a stolen password is still needed for every round.
 - Local `java -jar` runs and Docker runs share the database but not the upload folder (`uploads\` vs the `uploads` volume); a file uploaded in one mode gives 404 in the other.

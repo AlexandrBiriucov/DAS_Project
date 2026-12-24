@@ -871,6 +871,54 @@
               }
             }
           ]
+        },
+        {
+          "name": "Demo: guess a password (send 6 times) -> 401, then 429",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/login",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Send this 6 times. The first 5 answers are 401, then 429: this sender has to wait. The account does not exist, the answers are the same as for a real one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"guess-me@test.com\",\n  \"password\": \"wrong-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 or 429', () => pm.expect(pm.response.code).to.be.oneOf([401, 429]));",
+                  "if (pm.response.code === 429) { pm.test('Says how long to wait', () => pm.expect(Number(pm.response.headers.get('Retry-After'))).to.be.above(0)); }"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
