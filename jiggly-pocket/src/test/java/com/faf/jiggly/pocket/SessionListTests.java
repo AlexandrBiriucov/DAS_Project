@@ -332,4 +332,39 @@ class SessionListTests {
         }
         assertThat(laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD)).statusCode()).isEqualTo(204);
     }
+
+    // ---------- audit log (L.3) ----------
+
+    @Test
+    void auditLogTellsTheWholeStoryWithoutPersonalData() throws Exception {
+        var alice = newUser();
+        new Browser(PHONE).send("POST", "/auth/login", json(alice, "wrong-password"));
+        var laptop = logIn(alice, FIREFOX);
+        laptop.send("DELETE", "/auth/sessions/" + logIn(alice, PHONE).ownId(), "");
+        laptop.send("DELETE", "/auth/sessions/0000", "");   // didn't end anything: no event
+        laptop.send("DELETE", "/auth/sessions/others", "");
+        laptop.send("POST", "/auth/password", change("wrong-password", NEW_PASSWORD));
+        laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD));
+        laptop.send("POST", "/auth/logout", "");
+        jdbc.update("update users set locked = true where email = ?", alice);
+        new Browser(PHONE).send("POST", "/auth/login", json(alice, NEW_PASSWORD));
+
+        assertThat(jdbc.queryForList("select type || ' ' || browser from audit_events where user_id = "
+                + "(select id from users where email = ?) order by id", String.class, alice)).containsExactly(
+                "REGISTERED Firefox", "LOGIN_FAILED Chrome", "LOGIN Firefox", "LOGIN Chrome", "OTHER_LOGIN_ENDED Firefox",
+                "ALL_OTHER_LOGINS_ENDED Firefox", "PASSWORD_CHANGE_FAILED Firefox", "PASSWORD_CHANGED Firefox",
+                "LOGOUT Firefox", "LOGIN_REFUSED_LOCKED Chrome");
+        assertThat(jdbc.queryForList("select * from audit_events").toString())
+                .doesNotContain("@test.com", "127.0.0.1", PASSWORD, NEW_PASSWORD, "wrong-password", "Mozilla");
+    }
+
+    @Test
+    void failedLoginWithAnUnknownEmailIsRecordedWithoutTheEmail() throws Exception {
+        var before = jdbc.queryForObject("select count(*) from audit_events where user_id is null", Integer.class);
+
+        new Browser(PHONE).send("POST", "/auth/login", json("nobody-" + UUID.randomUUID() + "@test.com"));
+
+        assertThat(jdbc.queryForObject("select count(*) from audit_events where user_id is null and type = 'LOGIN_FAILED'",
+                Integer.class)).isEqualTo(before + 1);
+    }
 }

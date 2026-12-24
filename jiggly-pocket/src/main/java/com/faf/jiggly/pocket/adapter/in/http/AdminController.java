@@ -3,11 +3,13 @@ package com.faf.jiggly.pocket.adapter.in.http; // Your web adapter package
 
 import com.faf.jiggly.pocket.domain.usecase.AdminService;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.model.UserPage;
 
@@ -33,10 +35,12 @@ public class AdminController {
 
     private final AdminService adminService;
     private final UserSessions userSessions;
+    private final AuditTrail auditTrail;
 
-    public AdminController(AdminService adminService, UserSessions userSessions) {
+    public AdminController(AdminService adminService, UserSessions userSessions, AuditTrail auditTrail) {
         this.adminService = adminService;
         this.userSessions = userSessions;
+        this.auditTrail = auditTrail;
     }
     
 
@@ -65,17 +69,19 @@ public class AdminController {
     }
 
     @PostMapping("/users/{id}/lock")
-    public ResponseEntity<?> lock(@AuthenticationPrincipal AuthenticatedUser admin, @PathVariable String id) {
-        return setLocked(admin, id, true);
+    public ResponseEntity<?> lock(@AuthenticationPrincipal AuthenticatedUser admin, @PathVariable String id,
+                                  HttpServletRequest request) {
+        return setLocked(admin, id, true, request);
     }
 
     @PostMapping("/users/{id}/unlock")
-    public ResponseEntity<?> unlock(@AuthenticationPrincipal AuthenticatedUser admin, @PathVariable String id) {
-        return setLocked(admin, id, false);
+    public ResponseEntity<?> unlock(@AuthenticationPrincipal AuthenticatedUser admin, @PathVariable String id,
+                                    HttpServletRequest request) {
+        return setLocked(admin, id, false, request);
     }
 
     /** 204 when done, 404 for an unknown or invalid id, 409 for an admin account. */
-    private ResponseEntity<?> setLocked(AuthenticatedUser admin, String id, boolean locked) {
+    private ResponseEntity<?> setLocked(AuthenticatedUser admin, String id, boolean locked, HttpServletRequest request) {
         UserId target;
         try {
             target = UserId.fromString(id);
@@ -89,6 +95,8 @@ public class AdminController {
                     // during the lock doesn't come back to life after unlocking
                     userSessions.endAll(target);
                 }
+                auditTrail.addByAdmin(locked ? AuditEventType.ACCOUNT_LOCKED : AuditEventType.ACCOUNT_UNLOCKED,
+                        target, admin.userId(), request);
                 yield ResponseEntity.noContent().build();
             }
             case NOT_FOUND -> error(HttpStatus.NOT_FOUND, "Not found");

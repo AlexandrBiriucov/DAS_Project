@@ -520,6 +520,12 @@ class RoleAccessTests {
 
         assertThat(admin.send("POST", "/admin/users/" + idOf(alice) + "/unlock").statusCode()).isEqualTo(204);
         assertThat(isLocked(alice)).isFalse();
+
+        // the audit log says which admin did it
+        assertThat(jdbc.queryForList("select type || ' ' || actor_id from audit_events where user_id = ?::uuid order by id",
+                String.class, idOf(alice))).containsExactly(
+                "ACCOUNT_LOCKED " + idOf("admin@jiggly.local"), "ACCOUNT_LOCKED " + idOf("admin@jiggly.local"),
+                "ACCOUNT_UNLOCKED " + idOf("admin@jiggly.local"));
     }
 
     @Test
@@ -571,7 +577,7 @@ class RoleAccessTests {
         var principal = new AuthenticatedUser(UUID.randomUUID().toString());
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 principal, null, AuthorityUtils.createAuthorityList("ROLE_USER")));
-        assertThatThrownBy(() -> adminController.lock(principal, idOf(victim))).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> adminController.lock(principal, idOf(victim), null)).isInstanceOf(AccessDeniedException.class);
 
         assertThat(isLocked(victim)).isFalse();
     }

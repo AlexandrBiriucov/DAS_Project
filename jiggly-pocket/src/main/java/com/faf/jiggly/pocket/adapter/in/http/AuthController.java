@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.usecase.LoginThrottle;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,15 +40,18 @@ public class AuthController {
 
     private final UserService userService;
     private final LoginThrottle loginThrottle;
+    private final AuditTrail auditTrail;
     private final SessionLogin sessionLogin;
     private final CsrfTokenRepository csrfTokenRepository;
 
     public AuthController(UserService userService,
                           LoginThrottle loginThrottle,
+                          AuditTrail auditTrail,
                           SessionLogin sessionLogin,
                           CsrfTokenRepository csrfTokenRepository) {
         this.userService = userService;
         this.loginThrottle = loginThrottle;
+        this.auditTrail = auditTrail;
         this.sessionLogin = sessionLogin;
         this.csrfTokenRepository = csrfTokenRepository;
     }
@@ -88,9 +92,10 @@ public class AuthController {
 
 
     @PostMapping("/register")
-    public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request, HttpServletRequest httpRequest) {
         try {
             var user = userService.register(request.email(), request.password());
+            auditTrail.add(AuditEventType.REGISTERED, user.id(), httpRequest);
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", user.id().asString()));
         } catch (UserService.InvalidPasswordException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
@@ -112,6 +117,7 @@ public class AuthController {
 
         var user = userService.authenticate(request.email(), request.password());
         if (user.isEmpty()) {
+            auditTrail.addFailedLogin(userService.idOf(request.email()), httpRequest);
             // same answer for unknown email and wrong password
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid credentials"));
         }
@@ -122,6 +128,7 @@ public class AuthController {
         if (user.get().locked()) {
             // only reached with the correct password: a stranger learns nothing about the account
             LOG.info("Login refused: user {} is locked", userId);
+            auditTrail.add(AuditEventType.LOGIN_REFUSED_LOCKED, user.get().id(), httpRequest);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", ACCOUNT_LOCKED));
         }
         if (user.get().twoFactor().enabled()) {
@@ -133,6 +140,7 @@ public class AuthController {
 
         // new session (session fixation), user in the security context, new CSRF token
         sessionLogin.logIn(userId, httpRequest, httpResponse);
+        auditTrail.add(AuditEventType.LOGIN, user.get().id(), httpRequest);
         return ResponseEntity.ok(Map.of("id", userId));
     }
 
@@ -152,6 +160,7 @@ public class AuthController {
         // invalidates the session and clears the security context
         new SecurityContextLogoutHandler().logout(httpRequest, httpResponse,
                 SecurityContextHolder.getContext().getAuthentication());
+        auditTrail.add(AuditEventType.LOGOUT, user.userId(), httpRequest);
         csrfTokenRepository.saveToken(null, httpRequest, httpResponse);   // drop the CSRF token too
         return ResponseEntity.noContent().build();
     }

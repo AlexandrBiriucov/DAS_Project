@@ -61,6 +61,11 @@ public class UserService {
         return userRepository.findById(id);
     }
 
+    /** For the audit log only. Never tell a client whether an email exists. */
+    public Optional<UserId> idOf(String email) {
+        return userRepository.findByEmail(normalize(email)).map(User::id);
+    }
+
     public String emailOf(UserId id) {
         return userRepository.findById(id).map(User::email).orElseThrow(() -> new IllegalStateException("User not found"));
     }

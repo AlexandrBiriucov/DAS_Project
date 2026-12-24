@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.usecase.LoginThrottle;
 import com.faf.jiggly.pocket.domain.usecase.PendingLoginService;
 import com.faf.jiggly.pocket.domain.usecase.TwoFactorService;
@@ -40,16 +41,18 @@ public class TwoFactorController {
     private final PendingLoginService pendingLoginService;
     private final SessionLogin sessionLogin;
     private final UserSessions userSessions;
+    private final AuditTrail auditTrail;
 
     public TwoFactorController(TwoFactorService twoFactorService, UserService userService,
                                LoginThrottle loginThrottle, PendingLoginService pendingLoginService, SessionLogin sessionLogin,
-                               UserSessions userSessions) {
+                               UserSessions userSessions, AuditTrail auditTrail) {
         this.twoFactorService = twoFactorService;
         this.userService = userService;
         this.loginThrottle = loginThrottle;
         this.pendingLoginService = pendingLoginService;
         this.sessionLogin = sessionLogin;
         this.userSessions = userSessions;
+        this.auditTrail = auditTrail;
     }
 
     public record DisableRequest(
@@ -87,6 +90,7 @@ public class TwoFactorController {
         if (userService.isLocked(user.get())) {   // locked after the password step
             pendingLoginService.finish(id);
             LOG.info("2FA login refused: user {} is locked", userId);
+            auditTrail.add(AuditEventType.LOGIN_REFUSED_LOCKED, user.get(), httpRequest);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", AuthController.ACCOUNT_LOCKED));
         }
         if (!pendingLoginService.useAttempt(id)) {   // count first, then check: no extra guesses for parallel requests
@@ -98,6 +102,7 @@ public class TwoFactorController {
             return AuthController.tooManyAttempts(wait.get());
         }
         if (!twoFactorService.verifyLogin(user.get(), request.code())) {
+            auditTrail.add(AuditEventType.LOGIN_CODE_FAILED, user.get(), httpRequest);
             if (pendingLoginService.find(id).isEmpty()) {
                 LOG.warn("2FA login: too many wrong codes for user {}, pending login discarded", userId);
             }
@@ -109,6 +114,7 @@ public class TwoFactorController {
         }
         sessionLogin.logIn(userId, httpRequest, httpResponse);   // the pending session is thrown away
         sessionLogin.markTwoFactorPassed(httpRequest);
+        auditTrail.add(AuditEventType.LOGIN, user.get(), httpRequest);
         return ResponseEntity.ok(Map.of("id", userId));
     }
 
@@ -131,9 +137,15 @@ public class TwoFactorController {
         if (wait.isPresent()) {
             return AuthController.tooManyAttempts(wait.get());
         }
-        twoFactorService.disable(user.userId(), request.password(), request.code());   // throws if something is wrong
+        try {
+            twoFactorService.disable(user.userId(), request.password(), request.code());
+        } catch (TwoFactorService.WrongPasswordOrCodeException e) {
+            auditTrail.add(AuditEventType.TWO_FACTOR_DISABLE_FAILED, user.userId(), httpRequest);
+            throw e;   // the answer comes from GlobalExceptionHandler
+        }
         loginThrottle.passwordWasCorrect(email, httpRequest.getRemoteAddr());
         userSessions.endOthers(user.userId(), httpRequest);
+        auditTrail.add(AuditEventType.TWO_FACTOR_DISABLED, user.userId(), httpRequest);
         return ResponseEntity.noContent().build();
     }
 
@@ -153,6 +165,7 @@ public class TwoFactorController {
         sessionLogin.markTwoFactorPassed(httpRequest);
         // somebody with only the password may be logged in already: they must not stay in
         userSessions.endOthers(user.userId(), httpRequest);
+        auditTrail.add(AuditEventType.TWO_FACTOR_ENABLED, user.userId(), httpRequest);
         return ResponseEntity.noContent().build();
     }
 }

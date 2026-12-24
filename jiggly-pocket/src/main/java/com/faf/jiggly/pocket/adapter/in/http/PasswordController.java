@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.usecase.LoginThrottle;
 import com.faf.jiggly.pocket.domain.usecase.PendingLoginService;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
@@ -25,13 +26,16 @@ public class PasswordController {
     private final LoginThrottle loginThrottle;
     private final PendingLoginService pendingLoginService;
     private final UserSessions userSessions;
+    private final AuditTrail auditTrail;
 
     public PasswordController(UserService userService, LoginThrottle loginThrottle,
-                              PendingLoginService pendingLoginService, UserSessions userSessions) {
+                              PendingLoginService pendingLoginService, UserSessions userSessions,
+                              AuditTrail auditTrail) {
         this.userService = userService;
         this.loginThrottle = loginThrottle;
         this.pendingLoginService = pendingLoginService;
         this.userSessions = userSessions;
+        this.auditTrail = auditTrail;
     }
 
     public record ChangePasswordRequest(
@@ -60,6 +64,7 @@ public class PasswordController {
         }
         try {
             if (!userService.changePassword(user.userId(), request.currentPassword(), request.newPassword())) {
+                auditTrail.add(AuditEventType.PASSWORD_CHANGE_FAILED, user.userId(), httpRequest);
                 return error(HttpStatus.UNAUTHORIZED, "Current password is wrong");
             }
             loginThrottle.passwordWasCorrect(email, ip);
@@ -69,6 +74,7 @@ public class PasswordController {
         }
         pendingLoginService.cancelAll(user.userId());   // somebody who typed the old password and is at the code step
         userSessions.endOthers(user.userId(), httpRequest);
+        auditTrail.add(AuditEventType.PASSWORD_CHANGED, user.userId(), httpRequest);
         return ResponseEntity.noContent().build();
     }
 

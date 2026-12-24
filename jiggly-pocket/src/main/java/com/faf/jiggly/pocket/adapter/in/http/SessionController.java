@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,9 +20,11 @@ import java.util.Map;
 public class SessionController {
 
     private final UserSessions userSessions;
+    private final AuditTrail auditTrail;
 
-    public SessionController(UserSessions userSessions) {
+    public SessionController(UserSessions userSessions, AuditTrail auditTrail) {
         this.userSessions = userSessions;
+        this.auditTrail = auditTrail;
     }
 
     @GetMapping
@@ -33,6 +36,7 @@ public class SessionController {
     @DeleteMapping("/others")
     public ResponseEntity<Void> endOthers(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest request) {
         userSessions.endOthers(user.userId(), request);
+        auditTrail.add(AuditEventType.ALL_OTHER_LOGINS_ENDED, user.userId(), request);
         return ResponseEntity.noContent().build();
     }
 
@@ -43,9 +47,11 @@ public class SessionController {
         if (UserSessions.publicId(currentSessionId(request)).equals(id)) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "This is your current login. Log out instead"));
         }
-        return userSessions.end(user.userId(), id)
-                ? ResponseEntity.noContent().build()
-                : ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Not found"));
+        if (!userSessions.end(user.userId(), id)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Not found"));
+        }
+        auditTrail.add(AuditEventType.OTHER_LOGIN_ENDED, user.userId(), request);
+        return ResponseEntity.noContent().build();
     }
 
     private static String currentSessionId(HttpServletRequest request) {

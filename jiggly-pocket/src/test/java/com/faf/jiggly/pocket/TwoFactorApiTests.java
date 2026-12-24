@@ -781,6 +781,31 @@ class TwoFactorApiTests {
         assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
     }
 
+    // ---------- audit log (L.3) ----------
+
+    private List<String> auditOf(String email) {
+        return jdbc.queryForList("select type from audit_events where user_id = (select id from users where email = ?) order by id",
+                String.class, email);
+    }
+
+    @Test
+    void auditLogTellsAWrongCodeFromAWrongPassword() throws Exception {
+        var email = uniqueEmail();
+        var laptop = loggedInClient(email);
+        var secret = enable2fa(laptop);
+        var phone = newClient();
+        post(phone, "/auth/login", credentials(email));   // the password step alone is no login
+        post(phone, "/auth/2fa/verify", codeJson(TotpTestCodes.wrongCode(secret)));
+        post(phone, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+        clock.advance(Duration.ofMinutes(1));
+        var code = TotpTestCodes.codeAt(secret, clock.instant());
+        post(laptop, "/auth/2fa/disable", disableJson("wrong-password", code));
+        post(laptop, "/auth/2fa/disable", disableJson(PASSWORD, code));
+
+        assertThat(auditOf(email)).containsExactly("REGISTERED", "LOGIN", "TWO_FACTOR_ENABLED",
+                "LOGIN_CODE_FAILED", "LOGIN", "TWO_FACTOR_DISABLE_FAILED", "TWO_FACTOR_DISABLED");
+    }
+
     // ---------- helpers ----------
 
     private String setupSecret(HttpClient client) throws Exception {
