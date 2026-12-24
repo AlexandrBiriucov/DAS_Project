@@ -1,11 +1,16 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
+import com.faf.jiggly.pocket.domain.model.UserPage;
+import com.faf.jiggly.pocket.domain.model.UserSummary;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -54,6 +59,11 @@ public class UserRepositoryAdapter implements UserRepository {
         return jpa.findById(id.id()).map(UserRepositoryAdapter::toDomain);
     }
 
+    @Override
+    public boolean existsByRole(Role role) {
+        return jpa.existsByRole(role);
+    }
+
     /** Loads the row, changes the 2FA columns, writes it back (an UPDATE: a loaded entity is never "new"). */
     @Override
     public void updateTwoFactor(UserId id, TwoFactor twoFactor) {
@@ -72,13 +82,56 @@ public class UserRepositoryAdapter implements UserRepository {
         return jpa.acceptTimeStepIfNewer(id.id(), step) == 1;
     }
 
+    
+    @Override
+    public long countUsers(){
+        return jpa.count();
+
+    }
+    
+    @Override
+    public long countTwoFactor(){
+        return jpa.countByTotpEnabledTrue();
+    }
+    
+    @Override
+    public long countLocked(){
+        long locked = jpa.countByLockedTrue();
+        return locked;
+    }
+
+    /** Sorted by email (unique), so no user appears on two pages or on none. */
+    @Override
+    public UserPage findPage(String search, int page, int size) {
+        var pageRequest = PageRequest.of(page, size, Sort.by("email"));
+        var result = search.isEmpty()
+                ? jpa.findAll(pageRequest)
+                : jpa.findByEmailContaining(search, pageRequest);
+        var users = result.getContent().stream()
+                .map(UserRepositoryAdapter::toSummary)
+                .toList();
+        return new UserPage(users, page, result.getTotalPages(), result.getTotalElements());
+    }
+
+    @Override
+    public boolean setLocked(UserId id, boolean locked) {
+        return jpa.setLocked(id.id(), Role.USER, locked) == 1;
+    }
+
     private static UserJpaEntity toEntity(User user) {
         var twoFactor = user.twoFactor();
         return UserJpaEntity.newUser(user.id().id(), user.email(), user.passwordHash(),
                 twoFactor.encryptedSecret().orElse(null),
                 twoFactor.enabled(),
                 twoFactor.encryptedPendingSecret().orElse(null),
-                lastStepOf(twoFactor));
+                lastStepOf(twoFactor),
+                user.role(), user.locked());
+    }
+
+    private static UserSummary toSummary(UserJpaEntity entity) {
+        return new UserSummary(entity.getId(), entity.getEmail(), entity.getRole(),
+                entity.isLocked(), entity.isTotpEnabled(), entity.getCreatedAt(),
+                0);   // files are in another table: AdminService fills in the number
     }
 
     private static Long lastStepOf(TwoFactor twoFactor) {
@@ -86,7 +139,8 @@ public class UserRepositoryAdapter implements UserRepository {
     }
 
     private static User toDomain(UserJpaEntity entity) {
-        return new User(UserId.of(entity.getId()), entity.getEmail(), entity.getPasswordHash(), twoFactorOf(entity));
+        return new User(UserId.of(entity.getId()), entity.getEmail(), entity.getPasswordHash(), twoFactorOf(entity),
+                entity.getRole(), entity.isLocked());
     }
 
     /** Nullable columns become Optionals; a user from before V2 (all nulls, enabled false) is TwoFactor.off(). */
@@ -107,4 +161,9 @@ public class UserRepositoryAdapter implements UserRepository {
         }
         return false;
     }
+
+
+
+
+
 }

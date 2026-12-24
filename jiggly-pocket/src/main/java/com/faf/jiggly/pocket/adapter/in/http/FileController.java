@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,9 +34,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Every endpoint here requires login (enforced by SecurityConfig); the user comes from the security context. */
+/**
+ * Every endpoint here is for normal users only, never for admins (SecurityConfig, and again here as a second layer).
+ * The user comes from the security context.
+ */
 @RestController
 @RequestMapping("/files")
+@PreAuthorize("hasRole('USER')")
 public class FileController {
     private static final Logger LOG = LoggerFactory.getLogger(FileController.class);
 

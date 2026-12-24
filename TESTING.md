@@ -26,7 +26,7 @@ docker version     # must show a "Server" part: Docker Desktop is running
 ## 1. One-time setup on a new machine: the `.env` file
 
 `.env` holds the secrets. It is in `.gitignore`, so it is never committed: everyone creates their own.
-It needs **all 4 values**:
+It needs **these 4 values** (the first admin is optional, see below):
 
 | Variable | Value |
 |---|---|
@@ -53,6 +53,31 @@ Good to know:
   later breaks the login (see Troubleshooting).
 - Never lose or change `JIGGLY_ENCRYPTION_KEY` once files are uploaded: files encrypted with the old key
   can't be decrypted any more.
+
+### The first admin (optional)
+
+Two more lines in `.env` (generate the password, at least 16 characters):
+
+```powershell
+$b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+```
+JIGGLY_ADMIN_EMAIL=admin@jiggly.local
+JIGGLY_ADMIN_PASSWORD=<the generated password>
+```
+Save the password in a password manager: there is no "change password" yet. Then start the app and look at the log:
+
+| Situation | Log |
+|---|---|
+| no admin yet, both values set | `First admin created. ...` → now remove `JIGGLY_ADMIN_PASSWORD` from `.env` |
+| there is an admin already | the values are ignored (a warning if the password is still in `.env`) |
+| nothing set | `There is no admin ...`, the app runs normally |
+| only one value set, bad email or password shorter than 16 characters | the app **doesn't start**: `Set both ...` / `JIGGLY_ADMIN_PASSWORD must have ...` |
+| the email belongs to an existing account | `No admin created: ...`, that account stays a normal user. Use another email |
+
+Check: `docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role from users where role = 'ADMIN';"`
+
+Then log in as admin and turn on 2FA (Settings) right away: until then the admin functions stay closed.
 
 ## 2. Run the automated tests
 
@@ -144,7 +169,7 @@ Then build and start the app (keep this window open):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
-`Successfully applied 1 migration`; later starts log `Schema "public" is up to date`.
+`Successfully applied 3 migrations`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
 
 **Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
@@ -398,8 +423,55 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | Settings: QR code made locally | F12 → Network, click **Turn on** | only `POST /auth/2fa/setup` to this app; no request to any other site (the QR code is drawn by `js/lib/qrcodegen.js`) |
 | Settings without login | log out, open `/settings.html` | sent to the login page |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
-| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
+| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","role":"USER","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
+
+### Roles (USER and ADMIN)
+
+| | not logged in | USER | ADMIN |
+|---|---|---|---|
+| `/files...` (list, upload, download, delete) | 401 | own files | 403 `{"error":"Forbidden"}`: admins have no files |
+| `/admin/...` | 401 | 403 | `/admin/stats`, `/admin/users` |
+| `/auth/me`, 2FA settings, logout | 401 | yes | yes |
+
+In the browser: log in as admin → you land on **Settings**, the menu has no "My files". Then F12 → Console:
+`(await fetch('/files')).status` → `403` (the server refuses, not only the menu), `(await fetch('/admin/users')).status`
+→ `200` (with 2FA). The same two lines as a normal user → `200` and `403`.
+
+**The admin area needs 2FA** (R.5). Without it every `/admin/...` request gives 403 `Turn on two-factor authentication
+first`: log in as admin → Settings → turn on 2FA → try again. If 2FA was turned on in another browser, an older session
+gets 403 `Log in again with your two-factor code`. Phone lost: switch 2FA off in the database (command in the 2FA section,
+with the admin's email), log in and turn it on again.
+
+Statistics, as admin in the same console: `await (await fetch('/admin/stats')).json()` → for example
+`{users: 13, locked: 0, withTwoFactor: 4, files: 611}` (`users` counts all accounts, also the admin). As a normal user:
+`{error: 'Forbidden'}`.
+
+User list, as admin: `await (await fetch('/admin/users')).json()` → 20 accounts per page, sorted by email; the next page
+with `?page=1`. Each has only `id, email, role, locked, twoFactorEnabled, createdAt, fileCount` (never a password hash, a 2FA
+secret or a file name). `?page=-1`, `?page=abc` and `?page=2147483647` → 400, `?size=1000` is ignored.
+
+Search by a part of the email: `/admin/users?search=ali` (upper/lower case doesn't matter, combine with `&page=1`).
+Empty → all accounts, no match → empty list, over 254 characters or control characters (`?search=%00`) → 400. `%`, `_`
+and `' or 1=1 --` are ordinary text: they find only emails that really contain them.
+
+Lock an account, as admin (a POST needs the CSRF token). Best seen with two browsers (or a second device): Alice logged
+in in one, the admin in the other.
+
+```js
+const {id} = (await (await fetch('/admin/users?search=alice@test.com')).json()).users[0];
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+(await fetch(`/admin/users/${id}/lock`, {method: 'POST', headers: {'X-XSRF-TOKEN': token}})).status   // 204
+```
+`/unlock` works the same way. An admin account → 409, an unknown id → 404, without the header → 403.
+
+Then, as Alice: the next click or reload leads to the login page. Correct password → `Account locked` (403), wrong
+password → `Invalid credentials` like for everyone. After `/unlock` she can log in again (the old session stays ended)
+and her files are still there.
+
+The role is read from the database on every request. To see it, stay logged in as Alice, run
+`docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
+and reload "My files": she lands on Settings, without logging in again. **Change it back** with `role = 'USER'`.
 
 ### Frontend files (Phase 5)
 
@@ -478,6 +550,18 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select version, descri
 Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
+From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).
+Every account must be a normal, unlocked user, except the first admin:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role, locked from users;"
+```
+
+The database refuses any other role (expected: `violates check constraint "users_role_known"`):
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'SUPERADMIN';"
+```
 
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_enabled, totp_secret is null as no_secret from users;"

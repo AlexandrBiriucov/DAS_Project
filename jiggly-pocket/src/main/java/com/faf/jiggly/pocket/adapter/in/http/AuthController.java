@@ -9,6 +9,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -27,6 +29,11 @@ import java.util.Map;
 @RestController
 @RequestMapping("/auth")
 public class AuthController {
+    private static final Logger LOG = LoggerFactory.getLogger(AuthController.class);
+
+    /** Shown only after the correct password, here and at the 2FA step. */
+    static final String ACCOUNT_LOCKED = "Account locked";
+
     private final UserService userService;
     private final SessionLogin sessionLogin;
     private final CsrfTokenRepository csrfTokenRepository;
@@ -97,6 +104,11 @@ public class AuthController {
         }
 
         var userId = user.get().id().asString();
+        if (user.get().locked()) {
+            // only reached with the correct password: a stranger learns nothing about the account
+            LOG.info("Login refused: user {} is locked", userId);
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", ACCOUNT_LOCKED));
+        }
         if (user.get().twoFactor().enabled()) {
             // Password OK, but a code is still needed: NOT logged in yet. Only reached after the password
             // check, so a wrong password gives the same 401 for users with and without 2FA.
@@ -121,14 +133,15 @@ public class AuthController {
     }
 
     /**
-     * The logged-in user's own {"id", "email", "twoFactorEnabled"}, so the frontend can show "Logged in as ...".
+     * The logged-in user's own {"id", "email", "role", "twoFactorEnabled"}, so the frontend can show "Logged in as ...".
      * Read from the database by the session's user id. Never the password hash or the 2FA secret.
+     * The role is only for showing the right page; the server checks it on every request itself.
      */
     @GetMapping("/me")
     public Map<String, Object> me(@AuthenticationPrincipal AuthenticatedUser principal) {
         var user = userService.findById(principal.userId())
                 .orElseThrow(() -> new IllegalStateException("User not found"));
         return Map.of("id", user.id().asString(), "email", user.email(),
-                "twoFactorEnabled", user.twoFactor().enabled());
+                "role", user.role().name(), "twoFactorEnabled", user.twoFactor().enabled());
     }
 }

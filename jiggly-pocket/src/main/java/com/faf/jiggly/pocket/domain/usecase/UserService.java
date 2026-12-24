@@ -50,6 +50,11 @@ public class UserService {
         return userRepository.findById(id);
     }
 
+    /** An admin locked this account. */
+    public boolean isLocked(UserId id) {
+        return userRepository.findById(id).map(User::locked).orElse(false);
+    }
+
     /** Password re-check for sensitive actions (e.g. turning 2FA off) by an already logged-in user. */
     public boolean passwordMatches(User user, String rawPassword) {
         return !tooLongForBcrypt(rawPassword) && passwordEncoder.matches(rawPassword, user.passwordHash());

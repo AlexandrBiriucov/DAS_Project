@@ -30,6 +30,8 @@ public class SessionLogin {
     /** How long a pending 2FA login is valid. */
     static final Duration PENDING_LIFETIME = Duration.ofMinutes(5);
 
+    private static final String TWO_FACTOR_PASSED = "jiggly.twoFactorPassed";
+
     private final SecurityContextRepository securityContextRepository;
     private final CsrfTokenRepository csrfTokenRepository;
     private final Clock clock;
@@ -48,7 +50,7 @@ public class SessionLogin {
 
         var principal = new AuthenticatedUser(userId);
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, AuthorityUtils.createAuthorityList("ROLE_USER"));
+                principal, null, AuthorityUtils.NO_AUTHORITIES);   // rights are added per request: CurrentRoleFilter
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
@@ -81,6 +83,21 @@ public class SessionLogin {
             return Optional.empty();
         }
         return Optional.ofNullable(pending);
+    }
+
+    /** The user entered a correct 2FA code in this session (at login, or when turning 2FA on). */
+    public void markTwoFactorPassed(HttpServletRequest request) {
+        request.getSession(true).setAttribute(TWO_FACTOR_PASSED, true);
+    }
+
+    static boolean twoFactorPassed(HttpServletRequest request) {
+        var session = request.getSession(false);
+        return session != null && Boolean.TRUE.equals(session.getAttribute(TWO_FACTOR_PASSED));
+    }
+
+    /** Ends the code step: the next try needs the password again. */
+    public void cancelPendingTwoFactor(HttpServletRequest request) {
+        request.getSession(false).removeAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);
     }
 
     /**

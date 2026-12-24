@@ -124,7 +124,7 @@ export const api = {
         }
     },
 
-    /** {id, email, twoFactorEnabled} of the logged-in user. */
+    /** {id, email, role, twoFactorEnabled} of the logged-in user. */
     me: (options = {}) => request("GET", "/auth/me", options),
 
     /** Starts turning 2FA on → {otpauthUrl, secret}. The secret is shown once and never stored by the page. */

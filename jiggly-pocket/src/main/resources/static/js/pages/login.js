@@ -9,6 +9,7 @@ const FILES_PAGE = "/files.html";
 // the server's fixed messages for the code step (see "API contract" in CLAUDE.md)
 const INVALID_CODE = "Invalid code";      // wrong or already used code: stay on the code form
 const LOG_IN_FIRST = "Log in first";      // expired, 5 wrong codes, or no password step: start again
+const ACCOUNT_LOCKED = "Account locked";  // an admin locked the account during the login: start again
 
 const title = $("#login-title");
 const loginForm = $("#login-form");
@@ -101,6 +102,11 @@ codeForm.addEventListener("submit", async (event) => {
             // the server removed the marker: the password step must be done again
             showPasswordStep();
             showMessage(errorBox, `${error.message}. Enter your password again.`);
+            return;
+        }
+        if (error.message === ACCOUNT_LOCKED) {
+            showPasswordStep();
+            showMessage(errorBox, error.message);
             return;
         }
         // "Invalid code" (wrong or already used), 400 for a malformed code, network errors: stay here

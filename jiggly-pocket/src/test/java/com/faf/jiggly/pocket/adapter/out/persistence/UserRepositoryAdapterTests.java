@@ -1,9 +1,11 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import com.faf.jiggly.pocket.TestcontainersConfiguration;
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.model.TwoFactor;
 import com.faf.jiggly.pocket.domain.model.User;
 import com.faf.jiggly.pocket.domain.model.UserId;
+import com.faf.jiggly.pocket.domain.model.UserPage;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,9 @@ class UserRepositoryAdapterTests {
 
     @Autowired
     private UserRepository userRepository;   // the port: must be the Postgres adapter
+
+    @Autowired
+    private SpringDataUserRepository jpa;
 
     @Autowired
     private UserService userService;
@@ -92,6 +97,35 @@ class UserRepositoryAdapterTests {
         // Simulates two requests that both passed the "email exists?" check before either saved:
         // the pre-check always says "not there", so only the database constraint can catch the duplicate.
         var racingRepository = new UserRepository() {
+
+            @Override
+            public UserPage findPage(String search, int page, int size) {
+                return userRepository.findPage(search, page, size);
+            }
+
+            @Override
+            public boolean setLocked(UserId id, boolean locked) {
+                return userRepository.setLocked(id, locked);
+            }
+
+            @Override
+            public long countLocked() {
+                
+                return userRepository.countLocked();
+            }
+
+            @Override
+            public long countTwoFactor() {
+                
+                return userRepository.countTwoFactor();
+            }
+
+
+            @Override
+            public long countUsers() {
+                
+                return userRepository.countUsers();
+            }
             @Override
             public User save(User user) {
                 return userRepository.save(user);
@@ -105,6 +139,11 @@ class UserRepositoryAdapterTests {
             @Override
             public Optional<User> findById(UserId id) {
                 return userRepository.findById(id);
+            }
+
+            @Override
+            public boolean existsByRole(Role role) {
+                return userRepository.existsByRole(role);
             }
 
             @Override
@@ -162,7 +201,7 @@ class UserRepositoryAdapterTests {
         // placeholder values in the stored shape (Base64 of IV + ciphertext); real encryption comes in 2FA.2
         var twoFactor = new TwoFactor(Optional.of("c2VjcmV0LWNpcGhlcnRleHQ="), true,
                 Optional.of("cGVuZGluZy1jaXBoZXJ0ZXh0"), OptionalLong.of(59_000_000L));
-        var user = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, twoFactor);
+        var user = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, twoFactor, Role.USER, false);
 
         userRepository.save(user);
 
@@ -190,6 +229,63 @@ class UserRepositoryAdapterTests {
         assertThat(userRepository.acceptTimeStepIfNewer(user.id(), 101)).isTrue();    // next step
         assertThat(jdbc.queryForObject("select totp_last_step from users where id = ?", Long.class, user.id().id()))
                 .isEqualTo(101L);
+    }
+
+    // ---------- role and lock (V3__add_roles.sql) ----------
+
+    @Test
+    void registrationAlwaysCreatesANormalUnlockedUser() {
+        var user = userService.register(uniqueEmail(), "supersecret123");
+
+        var loaded = userRepository.findById(user.id()).orElseThrow();
+        assertThat(loaded.role()).isEqualTo(Role.USER);
+        assertThat(loaded.locked()).isFalse();
+    }
+
+    @Test
+    void roleAndLockAreStoredAndReadBack() {
+        var admin = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, TwoFactor.off(), Role.ADMIN, true);
+
+        userRepository.save(admin);
+
+        assertThat(userRepository.findById(admin.id())).contains(admin);
+        assertThat(userRepository.existsByRole(Role.ADMIN)).isTrue();
+        assertThat(jdbc.queryForObject("select role from users where id = ?", String.class, admin.id().id()))
+                .isEqualTo("ADMIN");   // stored as text, not as a number
+    }
+
+    @Test
+    void lockChangesOnlyTheLockAndNeverAnAdmin() {
+        var twoFactor = new TwoFactor(Optional.of("c2VjcmV0"), true, Optional.empty(), OptionalLong.of(5L));
+        var user = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, twoFactor, Role.USER, false);
+        var admin = new User(UserId.of(UUID.randomUUID()), uniqueEmail(), HASH, TwoFactor.off(), Role.ADMIN, false);
+        userRepository.save(user);
+        userRepository.save(admin);
+
+        assertThat(userRepository.setLocked(user.id(), true)).isTrue();
+        assertThat(userRepository.findById(user.id()))
+                .contains(new User(user.id(), user.email(), HASH, twoFactor, Role.USER, true));
+        assertThat(userRepository.setLocked(user.id(), false)).isTrue();
+        assertThat(userRepository.findById(user.id())).contains(user);
+
+        assertThat(userRepository.setLocked(admin.id(), true)).isFalse();   // refused by the query itself
+        assertThat(userRepository.findById(admin.id())).contains(admin);
+        assertThat(userRepository.setLocked(UserId.of(UUID.randomUUID()), true)).isFalse();
+    }
+
+    @Test
+    void savingAnOldCopyOfTheUserNeverUndoesALock() {
+        var user = userService.register(uniqueEmail(), "supersecret123");
+        var oldCopy = jpa.findById(user.id().id()).orElseThrow();   // loaded before the lock: locked = false
+
+        jdbc.update("update users set locked = true, role = 'ADMIN' where id = ?", user.id().id());
+        oldCopy.updateTwoFactor("c2VjcmV0", true, null, 5L);
+        jpa.saveAndFlush(oldCopy);
+
+        var loaded = userRepository.findById(user.id()).orElseThrow();
+        assertThat(loaded.locked()).isTrue();
+        assertThat(loaded.role()).isEqualTo(Role.ADMIN);
+        assertThat(loaded.twoFactor().enabled()).isTrue();   // the 2FA change itself was written
     }
 
     @Test

@@ -10,12 +10,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
@@ -150,6 +152,18 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(FileValidator.InvalidFileException.class)
     public ResponseEntity<Map<String, String>> invalidFile(FileValidator.InvalidFileException e, HttpServletRequest request) {
         return clientError(HttpStatusCode.valueOf(e.status()), e.getMessage(), e, request);   // our own fixed messages
+    }
+
+    /** The second layer (@PreAuthorize) refused: same answer as from SecurityConfig, never a 500. */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<Map<String, String>> accessDenied(AccessDeniedException e, HttpServletRequest request) {
+        return clientError(HttpStatus.FORBIDDEN, "Forbidden", e, request);
+    }
+
+    /** A parameter of the wrong type, e.g. ?page=abc. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, String>> wrongType(MethodArgumentTypeMismatchException e, HttpServletRequest request) {
+        return clientError(HttpStatus.BAD_REQUEST, "Bad request", e, request);
     }
 
     /** Everything else. Spring's own web exceptions (404, 405, 415, ...) keep their status. */

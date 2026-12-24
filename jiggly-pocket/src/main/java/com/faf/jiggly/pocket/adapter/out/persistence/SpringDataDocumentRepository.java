@@ -1,7 +1,10 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -18,4 +21,19 @@ interface SpringDataDocumentRepository extends JpaRepository<DocumentJpaEntity, 
      * with the owner id as a bound parameter. {@code id} only breaks ties between equal timestamps.
      */
     List<DocumentJpaEntity> findByUserIdOrderByCreatedAtDescIdDesc(UUID userId);
+
+    /** One row of {@link #countByUserIds}: a user and their number of files. */
+    interface FileCount {
+        UUID getUserId();
+
+        long getFiles();
+    }
+
+    /** One query for all given users, instead of one per user (N+1). Parameterized JPQL, never concatenated. */
+    @Query("select d.userId as userId, count(d) as files from DocumentJpaEntity d "
+            + "where d.userId in :userIds group by d.userId")
+    List<FileCount> countByUserIds(@Param("userIds") Collection<UUID> userIds);
+
+    // long count();
+
 }

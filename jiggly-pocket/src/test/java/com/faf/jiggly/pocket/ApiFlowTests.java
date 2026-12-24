@@ -1,6 +1,8 @@
 package com.faf.jiggly.pocket;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
+import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,6 +50,9 @@ class ApiFlowTests {
 
     @Autowired
     private DocumentRepository documentRepository;
+
+    @Autowired
+    private UserRepository userRepository;
 
     /** One "user" = one HTTP client with its own cookie jar. */
     private HttpClient newClient() {
@@ -168,6 +173,19 @@ class ApiFlowTests {
     }
 
     @Test
+    void nobodyCanChooseARoleWhenRegistering() throws Exception {
+        var email = uniqueEmail();
+        var response = postJson(newClient(), "/auth/register", "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD
+                + "\",\"role\":\"ADMIN\",\"locked\":true}");
+
+        // the extra fields are ignored: the request record has only email and password
+        assertThat(response.statusCode()).isEqualTo(201);
+        var user = userRepository.findByEmail(email).orElseThrow();
+        assertThat(user.role()).isEqualTo(Role.USER);
+        assertThat(user.locked()).isFalse();
+    }
+
+    @Test
     void registerRejectsShortPassword() throws Exception {
         assertThat(register(newClient(), uniqueEmail(), "123").statusCode()).isEqualTo(400);
     }
@@ -249,7 +267,7 @@ class ApiFlowTests {
         var me = json(get(alice, "/auth/me"));
         assertThat(me.get("id").asString()).isEqualTo(aliceId);
         assertThat(me.get("email").asString()).isEqualTo(aliceEmail);   // the stored (lower-case) email
-        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "twoFactorEnabled");   // never the hash
+        assertThat(fieldNames(me)).containsExactlyInAnyOrder("id", "email", "role", "twoFactorEnabled");   // never the hash
 
         assertThat(json(get(bob, "/auth/me")).get("email").asString()).isEqualTo(bobEmail);
     }
