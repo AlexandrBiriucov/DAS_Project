@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Checks that Flyway's migrations (V1 tables, V2 TOTP columns, V3 roles, V4 pending logins, V5 sessions) created the schema from CLAUDE.md on a real Postgres,
+ * Checks that Flyway's migrations (V1 tables, V2 TOTP columns, V3 roles, V4 pending logins, V5 sessions, V6 login attempts, V7 audit log) created the schema from CLAUDE.md on a real Postgres,
  * and that the database itself enforces the constraints (not only the Java code).
  * Each test runs in a transaction that is rolled back, so no rows are left behind.
  */
@@ -42,7 +42,7 @@ class DatabaseSchemaTests {
                 "select version || ' ' || success from flyway_schema_history where version is not null order by installed_rank",
                 String.class);
 
-        assertThat(applied).containsExactly("1 true", "2 true", "3 true", "4 true", "5 true");
+        assertThat(applied).containsExactly("1 true", "2 true", "3 true", "4 true", "5 true", "6 true", "7 true");
     }
 
     @Test

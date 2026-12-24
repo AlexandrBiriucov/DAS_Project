@@ -17,12 +17,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** S.3: the list of logins (/auth/sessions). S.6: POST /auth/password, which ends the other logins too. */
+/** S.3: the list of logins (/auth/sessions). S.6: POST /auth/password, which ends the other logins too. L.3, L.4: audit log, recent activity. */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
@@ -305,5 +307,168 @@ class SessionListTests {
         assertThat(tooShort.statusCode()).isEqualTo(400);
         assertThat(tooShort.body()).isEqualTo("{\"error\":\"An admin password must have at least 16 characters\"}");
         assertThat(browser.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD)).statusCode()).isEqualTo(204);
+    }
+
+    @Test
+    void anOpenSessionIsNoWayAroundTheGuessingLimit() throws Exception {
+        var alice = newUser();
+        var laptop = logIn(alice, FIREFOX);
+
+        for (int i = 1; i <= 5; i++) {
+            assertThat(laptop.send("POST", "/auth/password", change("wrong-" + i, NEW_PASSWORD)).statusCode()).isEqualTo(401);
+        }
+
+        var blocked = laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD));   // even the right one
+        assertThat(blocked.statusCode()).isEqualTo(429);
+        assertThat(blocked.body()).isEqualTo("{\"error\":\"Too many attempts. Try again in 1 minute\"}");
+        assertThat(laptop.status("GET", "/auth/me")).isEqualTo(200);   // still logged in, nothing changed
+        assertThat(new Browser(PHONE).send("POST", "/auth/login", json(alice)).statusCode()).isEqualTo(429);   // one common limit
+    }
+
+    @Test
+    void aBadNewPasswordIsNotAWrongGuess() throws Exception {
+        var laptop = logIn(newUser(), FIREFOX);
+
+        for (int i = 0; i < 8; i++) {
+            assertThat(laptop.send("POST", "/auth/password", change(PASSWORD, PASSWORD)).statusCode()).isEqualTo(400);
+        }
+        assertThat(laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD)).statusCode()).isEqualTo(204);
+    }
+
+    // ---------- audit log (L.3) ----------
+
+    @Test
+    void auditLogTellsTheWholeStoryWithoutPersonalData() throws Exception {
+        var alice = newUser();
+        new Browser(PHONE).send("POST", "/auth/login", json(alice, "wrong-password"));
+        var laptop = logIn(alice, FIREFOX);
+        laptop.send("DELETE", "/auth/sessions/" + logIn(alice, PHONE).ownId(), "");
+        laptop.send("DELETE", "/auth/sessions/0000", "");   // didn't end anything: no event
+        laptop.send("DELETE", "/auth/sessions/others", "");
+        laptop.send("POST", "/auth/password", change("wrong-password", NEW_PASSWORD));
+        laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD));
+        laptop.send("POST", "/auth/logout", "");
+        jdbc.update("update users set locked = true where email = ?", alice);
+        new Browser(PHONE).send("POST", "/auth/login", json(alice, NEW_PASSWORD));
+
+        assertThat(jdbc.queryForList("select type || ' ' || browser from audit_events where user_id = "
+                + "(select id from users where email = ?) order by id", String.class, alice)).containsExactly(
+                "REGISTERED Firefox", "LOGIN_FAILED Chrome", "LOGIN Firefox", "LOGIN Chrome", "OTHER_LOGIN_ENDED Firefox",
+                "ALL_OTHER_LOGINS_ENDED Firefox", "PASSWORD_CHANGE_FAILED Firefox", "PASSWORD_CHANGED Firefox",
+                "LOGOUT Firefox", "LOGIN_REFUSED_LOCKED Chrome");
+        assertThat(jdbc.queryForList("select * from audit_events").toString())
+                .doesNotContain("@test.com", "127.0.0.1", PASSWORD, NEW_PASSWORD, "wrong-password", "Mozilla");
+    }
+
+    @Test
+    void failedLoginWithAnUnknownEmailIsRecordedWithoutTheEmail() throws Exception {
+        var before = jdbc.queryForObject("select count(*) from audit_events where user_id is null", Integer.class);
+
+        new Browser(PHONE).send("POST", "/auth/login", json("nobody-" + UUID.randomUUID() + "@test.com"));
+
+        assertThat(jdbc.queryForObject("select count(*) from audit_events where user_id is null and type = 'LOGIN_FAILED'",
+                Integer.class)).isEqualTo(before + 1);
+    }
+
+    // ---------- recent activity (L.4) ----------
+
+    private JsonNode activity(Browser browser, String query) throws Exception {
+        var response = browser.send("GET", "/auth/activity" + query, "");
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return JSON.readTree(response.body());
+    }
+
+    /** Adds events numbered from..to (in the column "browser"), so that a test can see which ones come back. */
+    private void addEvents(String email, int from, int to) {
+        for (int i = from; i <= to; i++) {
+            jdbc.update("insert into audit_events (type, user_id, browser, system, created_at) "
+                    + "select 'LOGOUT', id, ?, 'Windows', now() from users where email = ?", "n" + i, email);
+        }
+    }
+
+    private static List<String> browsers(JsonNode page) {
+        return page.get("events").valueStream().map(event -> event.get("browser").asString()).toList();
+    }
+
+    @Test
+    void activityShowsOnlyMyOwnEventsNewestFirst() throws Exception {
+        var alice = newUser();
+        new Browser(PHONE).send("POST", "/auth/login", json(alice, "wrong-password"));
+        var laptop = logIn(alice, FIREFOX);
+        var bobsEmail = newUser();
+        var bob = logIn(bobsEmail, PHONE);
+        var bobsId = jdbc.queryForObject("select id::text from users where email = ?", String.class, bobsEmail);
+
+        var page = activity(laptop, "?userId=" + bobsId + "&user=" + bobsId);   // asking for Bob changes nothing
+
+        assertThat(page.propertyNames()).containsExactlyInAnyOrder("events", "page", "total", "totalPages");
+        assertThat(page.get("events").valueStream().map(e -> e.get("type").asString() + " " + e.get("browser").asString()
+                + " " + e.get("system").asString())).containsExactly(
+                "LOGIN Firefox Windows", "LOGIN_FAILED Chrome Android", "REGISTERED Firefox Windows");
+        var newest = page.get("events").get(0);
+        assertThat(newest.propertyNames()).containsExactlyInAnyOrder("type", "browser", "system", "byAdmin", "createdAt");
+        assertThat(Instant.parse(newest.get("createdAt").asString())).isBetween(Instant.now().minusSeconds(60), Instant.now());
+        assertThat(activity(bob, "").get("total").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void activityPagesNeitherSkipNorRepeatAnEvent() throws Exception {
+        var alice = newUser();
+        var laptop = logIn(alice, FIREFOX);
+        jdbc.update("delete from audit_events where user_id = (select id from users where email = ?)", alice);
+
+        var empty = activity(laptop, "");
+        assertThat(empty.get("events").size() + empty.get("total").asInt() + empty.get("totalPages").asInt()).isZero();
+
+        addEvents(alice, 1, 20);   // exactly one full page
+        assertThat(activity(laptop, "").get("totalPages").asInt()).isEqualTo(1);
+        assertThat(browsers(activity(laptop, "?page=1"))).isEmpty();
+
+        addEvents(alice, 21, 45);
+        var all = new ArrayList<String>();
+        for (int i = 0; i < 3; i++) {
+            var page = activity(laptop, "?page=" + i);
+            assertThat(page.get("page").asInt()).isEqualTo(i);
+            assertThat(page.get("total").asInt()).isEqualTo(45);
+            assertThat(page.get("totalPages").asInt()).isEqualTo(3);
+            assertThat(browsers(page)).hasSize(i < 2 ? 20 : 5);
+            all.addAll(browsers(page));
+        }
+        assertThat(all).isEqualTo(IntStream.iterate(45, i -> i >= 1, i -> i - 1).mapToObj(i -> "n" + i).toList());
+        assertThat(browsers(activity(laptop, "?page=1000000"))).isEmpty();
+    }
+
+    @Test
+    void activitySaysThatAnAdminDidItButNotWhich() throws Exception {
+        var alice = newUser();
+        var adminsEmail = newUser();
+        var adminsId = jdbc.queryForObject("select id::text from users where email = ?", String.class, adminsEmail);
+        var laptop = logIn(alice, FIREFOX);
+        jdbc.update("insert into audit_events (type, user_id, actor_id, browser, system, created_at) "
+                + "select 'ACCOUNT_UNLOCKED', id, ?::uuid, 'Chrome', 'Linux', now() from users where email = ?", adminsId, alice);
+
+        var response = laptop.send("GET", "/auth/activity", "");
+
+        var events = JSON.readTree(response.body()).get("events");
+        assertThat(events.get(0).get("type").asString()).isEqualTo("ACCOUNT_UNLOCKED");
+        assertThat(events.get(0).get("byAdmin").asBoolean()).isTrue();
+        assertThat(events.get(1).get("byAdmin").asBoolean()).isFalse();
+        assertThat(response.body()).doesNotContain(adminsId, adminsEmail);
+    }
+
+    @Test
+    void activityNeedsLoginAndAValidPage() throws Exception {
+        var anonymous = new Browser(FIREFOX).send("GET", "/auth/activity", "");
+        assertThat(anonymous.statusCode()).isEqualTo(401);
+        assertThat(anonymous.body()).isEqualTo("{\"error\":\"Not logged in\"}");
+
+        var laptop = logIn(newUser(), FIREFOX);
+        record Case(String page, String error) {}
+        for (var c : List.of(new Case("-1", "Page must not be negative"), new Case("1000001", "Page is too large"),
+                new Case("abc", "Bad request"), new Case("99999999999", "Bad request"))) {
+            var response = laptop.send("GET", "/auth/activity?page=" + c.page(), "");
+            assertThat(response.statusCode()).as(c.page()).isEqualTo(400);   // never a 500
+            assertThat(response.body()).isEqualTo("{\"error\":\"" + c.error() + "\"}");
+        }
     }
 }

@@ -169,7 +169,7 @@ Then build and start the app (keep this window open):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
-`Successfully applied 5 migrations`; later starts log `Schema "public" is up to date`.
+`Successfully applied 7 migrations`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
 
 **Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
@@ -431,7 +431,7 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | | not logged in | USER | ADMIN |
 |---|---|---|---|
 | `/files...` (list, upload, download, delete) | 401 | own files | 403 `{"error":"Forbidden"}`: admins have no files |
-| `/admin/...` | 401 | 403 | `/admin/stats`, `/admin/users` |
+| `/admin/...` | 401 | 403 | `/admin/stats`, `/admin/users`, `/admin/events` |
 | `/auth/me`, 2FA settings, logout | 401 | yes | yes |
 
 In the browser: log in as admin → you land on **Settings**, the menu has no "My files". Then F12 → Console:
@@ -444,7 +444,8 @@ gets 403 `Log in again with your two-factor code`. Phone lost: switch 2FA off in
 with the admin's email), log in and turn it on again.
 
 Statistics, as admin in the same console: `await (await fetch('/admin/stats')).json()` → for example
-`{users: 13, locked: 0, withTwoFactor: 4, files: 611}` (`users` counts all accounts, also the admin). As a normal user:
+`{users: 13, locked: 0, withTwoFactor: 4, files: 611, failedLogins: 2}` (`users` counts all accounts, also the admin;
+`failedLogins`: wrong passwords and 2FA codes in the last 24 hours). As a normal user:
 `{error: 'Forbidden'}`.
 
 User list, as admin: `await (await fetch('/admin/users')).json()` → 20 accounts per page, sorted by email; the next page
@@ -468,6 +469,14 @@ const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
 Then, as Alice: the next click or reload leads to the login page. Correct password → `Account locked` (403), wrong
 password → `Invalid credentials` like for everyone. After `/unlock` she can log in again (the old session stays ended)
 and her files are still there.
+
+Security events of all accounts, as admin: log in once with a wrong password in another browser, then
+
+```js
+console.table((await (await fetch('/admin/events')).json()).events)
+```
+Newest first, 20 per page (`?page=1`). Only failed or refused attempts and what admins did (`doneBy`): normal logins and
+logouts of other people are not shown. No `email`: a failed login with an unknown email. As a normal user → 403.
 
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
@@ -547,7 +556,7 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 5, all `t`. From V4 also
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 7, all `t`. From V4 also
 `pending_logins`: logins that still wait for the 2FA code, with the number of codes tried (5 at most).
 
 Sessions (from V5, table `spring_session`): log in, stop the app (Ctrl+C), start it again, reload the page → still logged
@@ -557,6 +566,33 @@ in. The stored sessions:
 docker compose exec postgres psql -U jiggly -d jiggly -c "select session_id, principal_name, to_timestamp(last_access_time/1000) as last_access from spring_session where principal_name is not null;"
 ```
 `principal_name` is the user's id. The `session_id` alone doesn't work as a cookie: the real cookie also has a signature.
+
+Too many wrong passwords: on the login page, type a wrong password 5 times → `Invalid credentials`; from the 6th try on
+`Too many attempts. Try again in 1 minute`, also with the correct password. Another email, or another device in the
+network, can still log in. Changing the password and turning off 2FA count together with the login; wrong 2FA codes are
+counted over several logins (10, then waiting). What is stored (only hashes, no email, no IP address):
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select left(key, 12) as key, attempts, blocked_until from login_attempts;"
+```
+Don't want to wait: `docker compose exec postgres psql -U jiggly -d jiggly -c "delete from login_attempts;"`
+
+Audit log: log in with a wrong password, log in correctly, change something (2FA, password, lock an account), log out, then:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select e.created_at, u.email as account, e.type, e.browser, e.system, a.email as done_by from audit_events e left join users u on u.id = e.user_id left join users a on a.id = e.actor_id order by e.id desc limit 20;"
+```
+The emails come from `users`; the log itself holds only ids. An empty account: failed login with an unknown email.
+`done_by` is filled only if an admin did it.
+
+Recent activity: the same log, but only the user's own events (no page yet, log in and use F12 → Console):
+
+```js
+const a = await (await fetch('/auth/activity?page=0')).json();
+console.table(a.events); a.total + ' events, ' + a.totalPages + ' pages'
+```
+Newest first, 20 per page. `byAdmin` is true if an admin did it (e.g. locked the account); it never says which admin.
+`?page=-1` → 400 "Page must not be negative", after logging out → 401. Log in as somebody else → only their events.
 
 Time limits: 30 minutes without a request, 12 hours in any case. To see the 12 hours without waiting, log in as Alice
 and make her login older, then reload the page → login page:
@@ -667,7 +703,7 @@ Run the folders top to bottom (Postman has one cookie jar, so one session at a t
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
 | 2. Alice: files | Upload file (pick a file in Body) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt` |
-| 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401 | as in each request's name |
+| 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401, 401 | as in each request's name |
 | 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
 | 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
 | 6. 2FA (Carol) | see below | as in each request's name |
