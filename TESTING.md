@@ -169,7 +169,7 @@ Then build and start the app (keep this window open):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
-`Successfully applied 4 migrations`; later starts log `Schema "public" is up to date`.
+`Successfully applied 5 migrations`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
 
 **Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
@@ -547,8 +547,16 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 4, all `t`. From V4 also
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 5, all `t`. From V4 also
 `pending_logins`: logins that still wait for the 2FA code, with the number of codes tried (5 at most).
+
+Sessions (from V5, table `spring_session`): log in, stop the app (Ctrl+C), start it again, reload the page → still logged
+in. The stored sessions:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select session_id, principal_name, to_timestamp(last_access_time/1000) as last_access from spring_session where principal_name is not null;"
+```
+`principal_name` is the user's id. The `session_id` alone doesn't work as a cookie: the real cookie also has a signature.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).
@@ -582,14 +590,12 @@ each document's `user_id` is its owner's id, `path` is the random UUID name of t
 
 1. Register/log in Alice, upload `secret.txt` (steps 5–6), copy the document id.
 2. Stop the app (Ctrl+C) and start it again with the same `java -jar` command.
-3. Log in again with a **fresh** cookie file (the old session is gone: sessions are in memory) and download:
+3. Download with the **old** cookie file, without logging in again (sessions are stored in the database):
    ```powershell
-   curl.exe -s -c alice2.txt http://localhost:8080/auth/csrf
-   curl.exe -i -b alice2.txt -c alice2.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice2.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/login
-   curl.exe -b alice2.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
+   curl.exe -b alice-cookies.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
    type downloaded.txt
    ```
-   Expected: login `200` with the same user id as before; the original text.
+   Expected: the original text.
 
 ### Mode B: containers removed and recreated
 
@@ -702,7 +708,7 @@ design); cookies without `Secure` (HTTP until Phase 6).
 
 ## Known limitations (current state)
 
-- Sessions are in memory: after an app restart everyone has to log in again (accounts and files are kept).
+- Sessions are stored in the database: after an app restart everyone stays logged in. Only a new `JIGGLY_ENCRYPTION_KEY` or deleting the volume ends them all.
 - Local runs and Docker runs share the database but not the upload folder (section 9).
 - The app connects as the database owner (`POSTGRES_USER`); a separate low-privilege role would be extra hardening.
 - The database volume is not encrypted (emails, hashes, file names readable on the Docker host; file contents are encrypted).

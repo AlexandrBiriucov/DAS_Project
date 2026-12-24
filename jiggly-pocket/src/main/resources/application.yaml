@@ -30,6 +30,10 @@ spring:
   flyway:
     # migrations live in src/main/resources/db/migration (V1__init.sql, ...)
     locations: classpath:db/migration
+  session:
+    jdbc:
+      # the tables come from Flyway (V5__add_sessions.sql), Spring Session must not create them itself
+      initialize-schema: never
   servlet:
     multipart:
       max-file-size: 10MB
