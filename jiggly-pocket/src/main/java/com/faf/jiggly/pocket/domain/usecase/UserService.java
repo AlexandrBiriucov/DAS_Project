@@ -61,6 +61,10 @@ public class UserService {
         return userRepository.findById(id);
     }
 
+    public String emailOf(UserId id) {
+        return userRepository.findById(id).map(User::email).orElseThrow(() -> new IllegalStateException("User not found"));
+    }
+
     /** An admin locked this account. */
     public boolean isLocked(UserId id) {
         return userRepository.findById(id).map(User::locked).orElse(false);

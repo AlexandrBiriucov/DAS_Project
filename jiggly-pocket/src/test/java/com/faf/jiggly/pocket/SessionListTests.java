@@ -306,4 +306,30 @@ class SessionListTests {
         assertThat(tooShort.body()).isEqualTo("{\"error\":\"An admin password must have at least 16 characters\"}");
         assertThat(browser.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD)).statusCode()).isEqualTo(204);
     }
+
+    @Test
+    void anOpenSessionIsNoWayAroundTheGuessingLimit() throws Exception {
+        var alice = newUser();
+        var laptop = logIn(alice, FIREFOX);
+
+        for (int i = 1; i <= 5; i++) {
+            assertThat(laptop.send("POST", "/auth/password", change("wrong-" + i, NEW_PASSWORD)).statusCode()).isEqualTo(401);
+        }
+
+        var blocked = laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD));   // even the right one
+        assertThat(blocked.statusCode()).isEqualTo(429);
+        assertThat(blocked.body()).isEqualTo("{\"error\":\"Too many attempts. Try again in 1 minute\"}");
+        assertThat(laptop.status("GET", "/auth/me")).isEqualTo(200);   // still logged in, nothing changed
+        assertThat(new Browser(PHONE).send("POST", "/auth/login", json(alice)).statusCode()).isEqualTo(429);   // one common limit
+    }
+
+    @Test
+    void aBadNewPasswordIsNotAWrongGuess() throws Exception {
+        var laptop = logIn(newUser(), FIREFOX);
+
+        for (int i = 0; i < 8; i++) {
+            assertThat(laptop.send("POST", "/auth/password", change(PASSWORD, PASSWORD)).statusCode()).isEqualTo(400);
+        }
+        assertThat(laptop.send("POST", "/auth/password", change(PASSWORD, NEW_PASSWORD)).statusCode()).isEqualTo(204);
+    }
 }

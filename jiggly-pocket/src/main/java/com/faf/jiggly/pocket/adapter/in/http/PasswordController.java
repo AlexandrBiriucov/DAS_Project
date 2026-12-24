@@ -1,5 +1,6 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.usecase.LoginThrottle;
 import com.faf.jiggly.pocket.domain.usecase.PendingLoginService;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,11 +22,14 @@ import java.util.Map;
 public class PasswordController {
 
     private final UserService userService;
+    private final LoginThrottle loginThrottle;
     private final PendingLoginService pendingLoginService;
     private final UserSessions userSessions;
 
-    public PasswordController(UserService userService, PendingLoginService pendingLoginService, UserSessions userSessions) {
+    public PasswordController(UserService userService, LoginThrottle loginThrottle,
+                              PendingLoginService pendingLoginService, UserSessions userSessions) {
         this.userService = userService;
+        this.loginThrottle = loginThrottle;
         this.pendingLoginService = pendingLoginService;
         this.userSessions = userSessions;
     }
@@ -47,11 +51,20 @@ public class PasswordController {
     public ResponseEntity<Map<String, String>> change(@AuthenticationPrincipal AuthenticatedUser user,
                                                       @Valid @RequestBody ChangePasswordRequest request,
                                                       HttpServletRequest httpRequest) {
+        // the same counters as at the login: an open session is no way around the limit
+        var email = userService.emailOf(user.userId());
+        var ip = httpRequest.getRemoteAddr();
+        var wait = loginThrottle.tryAttempt(email, ip);
+        if (wait.isPresent()) {
+            return AuthController.tooManyAttempts(wait.get());
+        }
         try {
             if (!userService.changePassword(user.userId(), request.currentPassword(), request.newPassword())) {
                 return error(HttpStatus.UNAUTHORIZED, "Current password is wrong");
             }
-        } catch (UserService.InvalidPasswordException e) {
+            loginThrottle.passwordWasCorrect(email, ip);
+        } catch (UserService.InvalidPasswordException e) {   // only the new password was refused
+            loginThrottle.passwordWasCorrect(email, ip);
             return error(HttpStatus.BAD_REQUEST, e.getMessage());   // our own fixed messages
         }
         pendingLoginService.cancelAll(user.userId());   // somebody who typed the old password and is at the code step

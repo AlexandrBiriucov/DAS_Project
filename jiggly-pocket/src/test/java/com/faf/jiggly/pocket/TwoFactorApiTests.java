@@ -743,6 +743,44 @@ class TwoFactorApiTests {
         assertThat(body(response)).isEqualTo("{\"error\":\"Log in first\"}");
     }
 
+    // ---------- guessing over several rounds (L.2) ----------
+
+    @Test
+    void newPasswordRoundsGiveNoNewCodeGuesses() throws Exception {
+        var email = uniqueEmail();
+        var secret = enable2fa(loggedInClient(email));
+        for (int round = 0; round < 2; round++) {
+            var client = newClient();
+            assertThat(body(post(client, "/auth/login", credentials(email)))).contains("twoFactorRequired");
+            for (int i = 0; i < 5; i++) {
+                assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.wrongCode(secret))).statusCode()).isEqualTo(401);
+            }
+        }
+
+        var client = newClient();
+        post(client, "/auth/login", credentials(email));
+        var blocked = post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));   // even the right one
+        assertThat(blocked.statusCode()).isEqualTo(429);
+        assertThat(body(blocked)).isEqualTo("{\"error\":\"Too many attempts. Try again in 1 minute\"}");
+        assertThat(get(client, "/auth/me").statusCode()).isEqualTo(401);
+
+        clock.advance(Duration.ofSeconds(61));
+        assertThat(post(client, "/auth/2fa/verify", codeJson(TotpTestCodes.codeAt(secret, clock.instant()))).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void turning2faOffCanNotBeGuessed() throws Exception {
+        var client = loggedInClient(uniqueEmail());
+        var secret = enable2fa(client);
+        for (int i = 0; i < 5; i++) {
+            assertThat(post(client, "/auth/2fa/disable", disableJson("wrong-password", TotpTestCodes.nextCode(secret))).statusCode())
+                    .isEqualTo(401);
+        }
+
+        assertThat(post(client, "/auth/2fa/disable", disableJson(PASSWORD, TotpTestCodes.nextCode(secret))).statusCode()).isEqualTo(429);
+        assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
+    }
+
     // ---------- helpers ----------
 
     private String setupSecret(HttpClient client) throws Exception {

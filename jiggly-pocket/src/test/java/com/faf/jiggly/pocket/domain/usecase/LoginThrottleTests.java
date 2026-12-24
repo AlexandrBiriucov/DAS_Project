@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.domain.usecase;
 
 import com.faf.jiggly.pocket.TestcontainersConfiguration;
+import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.LoginAttemptRepository;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -193,6 +194,46 @@ class LoginThrottleTests {
         assertThat(LoginThrottle.network("2001:db8:1:2:3:4:5:6")).isEqualTo(LoginThrottle.network("2001:db8:1:2:ffff::1"))
                 .isNotEqualTo(LoginThrottle.network("2001:db8:1:3::1"));
         assertThat(LoginThrottle.network(HOME)).isEqualTo(HOME);
+    }
+
+    @Test
+    void wrongCodesAreCountedOverAllRounds() {
+        var alice = UserId.of(UUID.randomUUID());
+        for (int i = 1; i <= 10; i++) {
+            assertThat(throttle.tryCode(alice, HOME)).as("code " + i).isEmpty();
+        }
+        assertThat(throttle.tryCode(alice, HOME)).contains(Duration.ofMinutes(1));
+        throttle.passwordWasCorrect(ALICE, HOME);   // a new round with the password doesn't help
+        assertThat(throttle.tryCode(alice, HOME)).isPresent();
+        assertThat(throttle.tryCode(alice, "198.51.100.1")).isEmpty();
+        assertThat(throttle.tryCode(UserId.of(UUID.randomUUID()), HOME)).isEmpty();
+
+        now = now.plus(Duration.ofMinutes(1));
+        assertThat(throttle.tryCode(alice, HOME)).isEmpty();
+        throttle.codeWasCorrect(alice, HOME);
+        for (int i = 1; i <= 10; i++) {
+            assertThat(throttle.tryCode(alice, HOME)).isEmpty();
+        }
+    }
+
+    @Test
+    void manySendersTogetherGet120Codes() {
+        var alice = UserId.of(UUID.randomUUID());
+        for (int i = 0; i < 120; i++) {
+            assertThat(throttle.tryCode(alice, "198.51.100." + i)).isEmpty();
+        }
+        assertThat(throttle.tryCode(alice, "192.0.2.1")).contains(Duration.ofMinutes(1));
+    }
+
+    @Test
+    void oneSenderAloneNeverStopsTheOwnersCodes() {
+        var alice = UserId.of(UUID.randomUUID());
+        for (int minute = 0; minute < 24 * 60; minute++) {
+            throttle.tryCode(alice, "198.51.100.1");
+            now = now.plusSeconds(60);
+        }
+        throttle.tryCode(alice, "198.51.100.1");
+        assertThat(throttle.tryCode(alice, HOME)).isEmpty();
     }
 
     @Test

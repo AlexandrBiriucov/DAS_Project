@@ -560,7 +560,8 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select session_id, pri
 
 Too many wrong passwords: on the login page, type a wrong password 5 times → `Invalid credentials`; from the 6th try on
 `Too many attempts. Try again in 1 minute`, also with the correct password. Another email, or another device in the
-network, can still log in. What is stored (only hashes, no email, no IP address):
+network, can still log in. Changing the password and turning off 2FA count together with the login; wrong 2FA codes are
+counted over several logins (10, then waiting). What is stored (only hashes, no email, no IP address):
 
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "select left(key, 12) as key, attempts, blocked_until from login_attempts;"

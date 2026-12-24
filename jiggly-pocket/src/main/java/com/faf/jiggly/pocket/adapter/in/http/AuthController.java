@@ -136,9 +136,9 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("id", userId));
     }
 
-    /** 429 for existing and unknown emails alike. The password was not checked. */
+    /** 429, also used by the other places that check a password or code. The same for unknown emails; nothing was checked. */
     static ResponseEntity<Map<String, String>> tooManyAttempts(Duration wait) {
-        LOG.warn("Login refused: too many attempts");   // never the email or the IP address
+        LOG.warn("Refused: too many attempts");   // never the email or the IP address
         var minutes = Math.max(1, (wait.toSeconds() + 59) / 60);
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1, wait.toSeconds())))

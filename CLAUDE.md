@@ -71,7 +71,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
   - Secret: 160 bits from `SecureRandom`, stored only encrypted (`EncryptionService`, AES-256-GCM, Base64 in `users.totp_secret` / `totp_pending_secret`); returned once by `setup` (with `Cache-Control: no-store`), never logged, never in an error or any other response.
   - Turning on is two steps (`setup` → pending, `confirm` with a code → on), so a user can't lock themselves out with a typo.
   - Login: password OK + 2FA on → only the id of a pending login in a new session (`PendingLoginService`, table `pending_logins`), security context empty, everything protected stays 401. The code step (`/auth/2fa/verify`) does a full login like a normal one (new session id, new CSRF token). Sessions are only ever started by `SessionLogin`.
-  - Brute force: 5 codes per password step, then the password again; a pending login expires after 5 minutes. Each attempt is counted by one atomic UPDATE **before** the code is checked (never check first and count afterwards), so parallel requests can't get more guesses.
+- Brute force: over all rounds see `LoginThrottle` (L.2). 5 codes per password step, then the password again; a pending login expires after 5 minutes. Each attempt is counted by one atomic UPDATE **before** the code is checked (never check first and count afterwards), so parallel requests can't get more guesses.
   - Replay: each code works once. `totp_last_step` is updated by one atomic parameterized `update ... where totp_last_step is null or totp_last_step < :step` (also for `confirm` and `disable`); confirm never lowers it.
   - `disable` needs the session, CSRF, the password and a new code; one message for a wrong password or code; removes both secrets.
   - Nothing reveals whether a user has 2FA before the password was verified (wrong password → the same 401 for everyone).
@@ -164,12 +164,12 @@ Steps:
 - S.5 — two cards in Settings (after the design is decided): "Where you're logged in" and "Change password".
 - S.6 — DONE: `POST /auth/password` (`PasswordController`, `UserService.changePassword`). Needs the current password; same rules as registration, admins at least 16 characters, must differ from the old one. The hash has its own atomic UPDATE (only if it is still the one that was checked) and is `updatable = false`, so a 2FA change saved from an old copy can't bring back the old password. Afterwards: other logins ended, pending 2FA logins cancelled. New for S.3/S.4 too: `UserSessions.endOthers` gives the current session a new id, so a copied cookie of this very session is worthless as well. Tests: "change password" in `SessionListTests`.
 
-## Phase Login protection — L.1 DONE, next L.2, branch `feature/login-protection`
+## Phase Login protection — L.1 and L.2 DONE, next L.3, branch `feature/login-protection`
 Decided with the user (2026-12-24): count per email AND sender, so nobody can lock somebody else out; IP addresses only as a keyed hash, deleted after a day.
 
 Steps:
 - L.1 — DONE: `LoginThrottle` (domain) with three counters in `login_attempts` (`V6__add_login_attempts.sql`): email + sender 5 attempts, then 1, 2, 4, 8, 15 minutes; sender 100, then one per minute; email 200, then one per minute. Checked before the password, narrowest counter first (refused attempts must not fill the others). A correct password resets email + sender and email, but only takes back its own attempt from the sender's counter. 429 with `Retry-After`, the same for unknown emails. `UserService.authenticate` runs BCrypt for unknown emails too (equal time). Tests: `LoginThrottleTests`, `LoginProtectionTests`.
-- L.2 — the same for `POST /auth/password` (and `disable`) and for new rounds of 2FA codes.
+- L.2 — DONE: `POST /auth/password` and `/auth/2fa/disable` use the same counters as the login (`tryAttempt` / `passwordWasCorrect`; for `disable` a wrong code counts too). 2FA codes at login are also counted over all rounds (`tryCode` / `codeWasCorrect`): 10 per user + sender, 120 per user, then 1 to 15 minutes. **Every new place that checks a password or code must use `LoginThrottle` before the check.** Tests in `LoginThrottleTests`, `SessionListTests`, `TwoFactorApiTests` ("guessing over several rounds").
 - L.3 — audit log: logins, failed logins, password and 2FA changes, locks.
 - L.4 — API: the user's own "Recent activity".
 - L.5 — API: security events for the admin.
@@ -263,6 +263,7 @@ Logins ("Where you're logged in", every logged-in user, also admins):
 - `GET /auth/sessions` → 200 `[{"id","browser","system","loggedInAt","lastActiveAt","current"}]`, the current one first, then the most recently used. `browser`/`system` are names like `Firefox`/`Windows` or `Unknown`.
 - `DELETE /auth/sessions/{id}` → 204 (that device is logged out at once); 404 `{"error":"Not found"}` (also for somebody else's); 409 `{"error":"This is your current login. Log out instead"}`.
 - `DELETE /auth/sessions/others` → 204, ends all logins except this one.
+- `POST /auth/password`, `/auth/2fa/disable` and `/auth/2fa/verify` can also answer 429 like the login: show the text.
 - `POST /auth/password` `{"currentPassword","newPassword"}` → 204 (all other logins ended); 401 `{"error":"Current password is wrong"}` (don't send the user to the login page: `redirectOn401: false`); 400 with a text (8–128 characters, 72 bytes, admins 16, must be different).
 - After `POST /auth/password`, `DELETE /auth/sessions/others` and turning 2FA on or off, the session cookie changes: load `/auth/sessions` again, the ids are new.
 
@@ -291,11 +292,10 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 - The app port 8081 is published on all network interfaces, over plain HTTP, until Phase 6 (nginx + HTTPS, only nginx exposed).
 - Changing `JIGGLY_ENCRYPTION_KEY` also ends all sessions (the cookie signature depends on it).
 - The email check is loose: the standard `@Email` accepts odd values, e.g. `bob@test.com'`, `bob@test.com0w45pz4p`, `zj{@3079*7459}zj` (registered by the ZAP active scan). Harmless today (parameterized queries store them as plain data, JSON responses, the frontend must use `textContent`), but to do in Phase 7: a stricter rule (e.g. a `@Pattern` allowlist for the local part and a real domain with a dot and a letters-only TLD), with tests for these ZAP values; existing odd accounts stay in the database and can still log in.
-- The current password (`POST /auth/password`) can be guessed without a limit from an open session until L.2.
 - In Docker (port 8081) and later behind nginx, all clients may reach the app with the same IP address, so they count as one sender. With nginx (HTTPS phase): take the address from nginx only (`server.forward-headers-strategy` plus trusted proxy), otherwise the limit per sender hits everyone.
 - Attackers with many computers can slow down the login of one account for everybody (after 200 attempts one per minute); the price for limiting them at all.
 - Until the first admin has turned on 2FA, the admin password alone is enough: whoever has it could set up 2FA with their own phone. So turn it on right after the first login; there are no recovery codes, a lost phone means resetting 2FA in the database.
-- 2FA attempt limit is per password step: someone who knows the password can log in again for 5 new guesses (about 15 in a million per round, 3 codes are valid at a time). Login rate limiting (Phase 7) closes this; until then a stolen password is still needed for every round.
+- Somebody who knows the password still gets about 100 guesses of 2FA codes a day per sender, about 220 with many senders (3 of 1,000,000 codes are valid at a time: under 0.1 % a day). The user will see it in "Recent activity" (L.4).
 - Local `java -jar` runs and Docker runs share the database but not the upload folder (`uploads\` vs the `uploads` volume); a file uploaded in one mode gives 404 in the other.
 
 ## Threat model notes (findings and fixes)
