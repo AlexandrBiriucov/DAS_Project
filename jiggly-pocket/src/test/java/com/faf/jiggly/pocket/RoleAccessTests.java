@@ -3,6 +3,7 @@ package com.faf.jiggly.pocket;
 import com.faf.jiggly.pocket.adapter.in.http.AdminController;
 import com.faf.jiggly.pocket.adapter.in.http.AuthenticatedUser;
 import com.faf.jiggly.pocket.adapter.in.http.FileController;
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.usecase.AdminService;
 import com.faf.jiggly.pocket.domain.usecase.TotpTestCodes;
 import jakarta.persistence.EntityManagerFactory;
@@ -19,6 +20,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.CookieManager;
@@ -29,6 +31,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -281,9 +284,9 @@ class RoleAccessTests {
 
         var asAdmin = admin().send("GET", "/admin/stats");
         assertThat(asAdmin.statusCode()).isEqualTo(200);
-        // exactly these four names, each with a number: nothing else can slip in unnoticed
-        assertThat(asAdmin.body().replaceAll("[{}]", "").split(",")).hasSize(4)
-                .allMatch(field -> field.matches("\"(users|locked|withTwoFactor|files)\":\\d+"))
+        // exactly these five names, each with a number: nothing else can slip in unnoticed
+        assertThat(asAdmin.body().replaceAll("[{}]", "").split(",")).hasSize(5)
+                .allMatch(field -> field.matches("\"(users|locked|withTwoFactor|files|failedLogins)\":\\d+"))
                 .doesNotHaveDuplicates();
     }
 
@@ -580,6 +583,115 @@ class RoleAccessTests {
         assertThatThrownBy(() -> adminController.lock(principal, idOf(victim), null)).isInstanceOf(AccessDeniedException.class);
 
         assertThat(isLocked(victim)).isFalse();
+    }
+
+    // ---------- GET /admin/events and failed logins in the statistics (L.5) ----------
+
+    private void insertEvent(String type, String email, String marker, Instant when) {
+        jdbc.update("insert into audit_events (type, user_id, browser, system, created_at) "
+                        + "values (?, (select id from users where email = ?), ?, 'Windows', ?)",
+                type, email, marker, Timestamp.from(when));
+    }
+
+    private JsonNode events(Browser browser, int page) throws Exception {
+        var response = browser.send("GET", "/admin/events?page=" + page);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return JSON.readTree(response.body());
+    }
+
+    @Test
+    void securityEventsAreOnlyForAdminsWith2fa() throws Exception {
+        assertThat(new Browser().send("GET", "/admin/events").statusCode()).isEqualTo(401);
+        var asUser = user(uniqueEmail()).send("GET", "/admin/events");
+        assertThat(asUser.statusCode()).isEqualTo(403);
+        assertThat(asUser.body()).isEqualTo(FORBIDDEN);
+        assertThat(adminWithout2fa().send("GET", "/admin/events").body()).isEqualTo(TURN_ON_2FA);
+
+        // past SecurityConfig: only @PreAuthorize is left
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new AuthenticatedUser(UUID.randomUUID().toString()), null, AuthorityUtils.createAuthorityList("ROLE_USER")));
+        assertThatThrownBy(() -> adminController.events(0)).isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void adminSeesAttacksAndAdminActionsButNotTheDailyLife() throws Exception {
+        var admin = admin();
+        jdbc.update("delete from audit_events");
+        var alice = uniqueEmail();
+        var browser = user(alice);                                                          // REGISTERED, LOGIN: private
+        assertThat(new Browser().json("/auth/login", alice, "wrong-password").statusCode()).isEqualTo(401);
+        var typed = "typo-" + uniqueEmail();
+        assertThat(new Browser().json("/auth/login", typed, "wrong-password").statusCode()).isEqualTo(401);
+        assertThat(browser.send("POST", "/auth/logout").statusCode()).isEqualTo(204);        // private
+        assertThat(admin.send("POST", "/admin/users/" + idOf(alice) + "/lock").statusCode()).isEqualTo(204);
+
+        var response = admin.send("GET", "/admin/events");
+
+        var page = JSON.readTree(response.body());
+        assertThat(page.propertyNames()).containsExactlyInAnyOrder("events", "page", "total", "totalPages");
+        assertThat(page.get("total").asInt()).isEqualTo(3);
+        var events = page.get("events");
+        assertThat(events.valueStream().map(e -> e.get("type").asString()))
+                .containsExactly("ACCOUNT_LOCKED", "LOGIN_FAILED", "LOGIN_FAILED");
+        assertThat(events.get(0).propertyNames()).containsExactlyInAnyOrder(
+                "type", "userId", "email", "browser", "system", "doneBy", "createdAt");
+        assertThat(events.get(0).get("email").asString()).isEqualTo(alice);
+        assertThat(events.get(0).get("doneBy").asString()).isEqualTo("admin@jiggly.local");
+        // an unknown email: the event is there, but what was typed (maybe a password in the wrong field) is not
+        assertThat(events.get(1).get("email").isNull()).isTrue();
+        assertThat(events.get(1).get("userId").isNull()).isTrue();
+        assertThat(response.body()).doesNotContain(typed);
+        assertThat(events.get(2).get("userId").asString()).isEqualTo(idOf(alice));
+        assertThat(events.get(2).get("doneBy").isNull()).isTrue();
+    }
+
+    @Test
+    void everyTypeIsEitherPrivateOrShownToAdmins() throws Exception {
+        var admin = admin();
+        jdbc.update("delete from audit_events");
+        for (var type : AuditEventType.values()) {
+            insertEvent(type.name(), null, "test", Instant.now());
+        }
+
+        // written out on purpose: a new type doesn't become visible for admins by accident
+        assertThat(events(admin, 0).get("events").valueStream().map(e -> e.get("type").asString())).containsExactlyInAnyOrder(
+                "LOGIN_FAILED", "LOGIN_CODE_FAILED", "LOGIN_REFUSED_LOCKED", "PASSWORD_CHANGE_FAILED",
+                "TWO_FACTOR_DISABLE_FAILED", "ACCOUNT_LOCKED", "ACCOUNT_UNLOCKED");
+    }
+
+    @Test
+    void securityEventsHavePages() throws Exception {
+        var admin = admin();
+        jdbc.update("delete from audit_events");
+        for (int i = 1; i <= 21; i++) {
+            insertEvent("LOGIN_FAILED", null, "n" + i, Instant.now());
+            insertEvent("LOGIN", null, "private", Instant.now());   // must not take places on the pages
+        }
+
+        var first = events(admin, 0);
+        assertThat(first.get("events").size()).isEqualTo(20);
+        assertThat(first.get("events").get(0).get("browser").asString()).isEqualTo("n21");
+        assertThat(first.get("total").asInt()).isEqualTo(21);
+        assertThat(first.get("totalPages").asInt()).isEqualTo(2);
+        var second = events(admin, 1).get("events");
+        assertThat(second.size()).isEqualTo(1);
+        assertThat(second.get(0).get("browser").asString()).isEqualTo("n1");
+        assertThat(events(admin, 2).get("events").size()).isZero();
+        for (var bad : List.of("-1", "abc", "1000001", "2147483647")) {
+            assertThat(admin.send("GET", "/admin/events?page=" + bad).statusCode()).as(bad).isEqualTo(400);
+        }
+    }
+
+    @Test
+    void statsCountTheFailedLoginsOfTheLastDay() {
+        jdbc.update("delete from audit_events");
+        insertEvent("LOGIN_FAILED", null, "test", Instant.now().minusSeconds(23 * 3600));
+        insertEvent("LOGIN_CODE_FAILED", null, "test", Instant.now());
+        insertEvent("LOGIN_FAILED", null, "test", Instant.now().minusSeconds(25 * 3600));   // too old
+        insertEvent("LOGIN", null, "test", Instant.now());                                  // not failed
+        insertEvent("PASSWORD_CHANGE_FAILED", null, "test", Instant.now());                 // not a login
+
+        assertThat(adminService.stats().failedLogins()).isEqualTo(2);
     }
 
     // ---------- what a lock does (R.4b part 2) ----------

@@ -4,6 +4,7 @@ import com.faf.jiggly.pocket.domain.model.Activity;
 import com.faf.jiggly.pocket.domain.model.ActivityPage;
 import com.faf.jiggly.pocket.domain.model.AuditEvent;
 import com.faf.jiggly.pocket.domain.model.AuditEventType;
+import com.faf.jiggly.pocket.domain.model.SecurityEventPage;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.AuditEventRepository;
 import org.slf4j.Logger;
@@ -12,8 +13,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /** The diary of security-relevant actions. Events are kept for 90 days. */
 @Service
@@ -24,6 +27,22 @@ public class AuditLog {
     static final Duration KEPT_FOR = Duration.ofDays(90);
 
     private static final int PAGE_SIZE = 20;
+
+    private static final Set<AuditEventType> FAILED_LOGINS =
+            Set.of(AuditEventType.LOGIN_FAILED, AuditEventType.LOGIN_CODE_FAILED);
+
+    /**
+     * What an admin sees of other people: only failed or refused attempts and what admins did. When somebody normally
+     * logs in or out is their own business. A new type stays hidden until it is added here.
+     */
+    static final Set<AuditEventType> SHOWN_TO_ADMINS = Set.of(
+            AuditEventType.LOGIN_FAILED,
+            AuditEventType.LOGIN_CODE_FAILED,
+            AuditEventType.LOGIN_REFUSED_LOCKED,
+            AuditEventType.PASSWORD_CHANGE_FAILED,
+            AuditEventType.TWO_FACTOR_DISABLE_FAILED,
+            AuditEventType.ACCOUNT_LOCKED,
+            AuditEventType.ACCOUNT_UNLOCKED);
 
     private final AuditEventRepository repository;
     private final Clock clock;
@@ -52,7 +71,23 @@ public class AuditLog {
         int offset = page * PAGE_SIZE;   // how many events to skip
         List<Activity> events = repository.findByUser(user, PAGE_SIZE, offset);
         int total = repository.countByUser(user);
-        int totalPages = (total + PAGE_SIZE - 1) / PAGE_SIZE;   // rounded up: 20 events are 1 page, 21 are 2
-        return new ActivityPage(events, page, total, totalPages);
+        return new ActivityPage(events, page, total, pagesFor(total));
+    }
+
+    /** One page of the security events of all accounts, for admins only. */
+    public SecurityEventPage securityEvents(int page) {
+        var events = repository.findByTypes(SHOWN_TO_ADMINS, PAGE_SIZE, page * PAGE_SIZE);
+        int total = repository.countByTypes(SHOWN_TO_ADMINS, Instant.EPOCH);   // since 1970: all of them
+        return new SecurityEventPage(events, page, total, pagesFor(total));
+    }
+
+    /** Wrong passwords and wrong 2FA codes of the last 24 hours, all accounts together. */
+    public int failedLoginsLastDay() {
+        return repository.countByTypes(FAILED_LOGINS, clock.instant().minus(Duration.ofDays(1)));
+    }
+
+    /** Rounded up: 20 events are 1 page, 21 are 2. */
+    private static int pagesFor(int total) {
+        return (total + PAGE_SIZE - 1) / PAGE_SIZE;
     }
 }

@@ -102,7 +102,7 @@ Every feature, when it's done, includes: tests (incl. the security checks), Post
 1. Sessions + change password — backend DONE and merged, Settings cards (S.5) open, see "Phase Sessions"
 2. Small package: choose several file types at once in the filter tiles (browser only), rename, sort (name, date), favourites (pinned at the top), select several files (delete, download as ZIP)
 3. Admin page (R.6; mockup shown, version A "rows like My files" suggested, design postponed: the teammate looks for a template) and R.7
-4. Login protection: rate limiting + audit log ("Recent activity") — IN PROGRESS (moved forward, needs no design), see "Phase Login protection"
+4. Login protection: rate limiting + audit log ("Recent activity") — backend DONE (moved forward, needs no design), pages open, see "Phase Login protection"
 5. Preview (5.13) and own folders (one level only, no folders in folders; a file is in one folder or none; the server checks that file AND folder belong to the user)
 6. Sharing
 7. HTTPS + deployment + CD
@@ -165,7 +165,7 @@ Steps:
 - S.5 — two cards in Settings (after the design is decided): "Where you're logged in" and "Change password".
 - S.6 — DONE: `POST /auth/password` (`PasswordController`, `UserService.changePassword`). Needs the current password; same rules as registration, admins at least 16 characters, must differ from the old one. The hash has its own atomic UPDATE (only if it is still the one that was checked) and is `updatable = false`, so a 2FA change saved from an old copy can't bring back the old password. Afterwards: other logins ended, pending 2FA logins cancelled. New for S.3/S.4 too: `UserSessions.endOthers` gives the current session a new id, so a copied cookie of this very session is worthless as well. Tests: "change password" in `SessionListTests`.
 
-## Phase Login protection — L.1–L.4 DONE, next L.5, branch `feature/login-protection`
+## Phase Login protection — L.1–L.5 DONE (backend complete), next: pull request of `feature/login-protection`
 Decided with the user (2026-12-24): count per email AND sender, so nobody can lock somebody else out; IP addresses only as a keyed hash, deleted after a day.
 
 Steps:
@@ -173,7 +173,7 @@ Steps:
 - L.2 — DONE: `POST /auth/password` and `/auth/2fa/disable` use the same counters as the login (`tryAttempt` / `passwordWasCorrect`; for `disable` a wrong code counts too). 2FA codes at login are also counted over all rounds (`tryCode` / `codeWasCorrect`): 10 per user + sender, 120 per user, then 1 to 15 minutes. **Every new place that checks a password or code must use `LoginThrottle` before the check.** Tests in `LoginThrottleTests`, `SessionListTests`, `TwoFactorApiTests` ("guessing over several rounds").
 - L.3 — DONE: table `audit_events` (`V7__add_audit_events.sql`), enum `AuditEventType`, `AuditLog` (domain), `AuditTrail` (what the controllers call; adds browser and system). Written after the action, only if it really happened; a failure to write never breaks the action (ERROR in the server log). Kept for 90 days. Refused attempts (429) and file actions are not recorded. Tests: "audit log" in `SessionListTests` and `TwoFactorApiTests`, `adminLocksAndUnlocksExactlyOneUser`, `AuditLogTests`.
 - L.4 — DONE (mostly written by the user): `GET /auth/activity` (`ActivityController` → `AuditLog.activityOf`), pages of 20, newest first, user id only from the session. Says that an admin did something (`byAdmin`), never which one. Don't put `@Validated` on a controller class: `@Min`/`@Max` on parameters work without it, with it a bad value gives a 500. Tests: "recent activity" in `SessionListTests`.
-- L.5 — API: security events for the admin.
+- L.5 — DONE: `GET /admin/events` (`AdminService` → `AuditLog.securityEvents`), pages of 20. Data minimisation: admins see only `AuditLog.SHOWN_TO_ADMINS` (failed or refused attempts, admin actions), never when somebody normally logs in or out; a new `AuditEventType` stays hidden until it is added there. `/admin/stats` has `failedLogins` (last 24 hours). Tests: "L.5" in `RoleAccessTests`.
 
 ## Phase 4 (features) — DONE
 - 4.1 `GET /files` — DONE: the logged-in user's files (owner from the session, never from the request), newest first, as `{id, title, description, createdAt}`; `description` is always present, `null` when empty; never `path` or the owner id (domain record `DocumentSummary` has no such fields). Spring Data derived query `findByUserIdOrderByCreatedAtDescIdDesc`.
@@ -276,7 +276,8 @@ Logins ("Where you're logged in", every logged-in user, also admins):
 - A code works only once: after confirm or a login, the next action needs the app's next code.
 
 Admin (logged in as ADMIN with 2FA; a normal user gets 403 `{"error":"Forbidden"}`; an admin without 2FA 403 `{"error":"Turn on two-factor authentication first"}`, with 2FA on but no code entered in this session 403 `{"error":"Log in again with your two-factor code"}`):
-- `GET /admin/stats` → 200 `{"users","locked","withTwoFactor","files"}` (numbers only; `users` counts all accounts).
+- `GET /admin/stats` → 200 `{"users","locked","withTwoFactor","files","failedLogins"}` (numbers only; `users` counts all accounts; `failedLogins`: wrong passwords and 2FA codes in the last 24 hours).
+- `GET /admin/events?page=0` → 200 `{"events":[{"type","userId","email","browser","system","doneBy","createdAt"}],"page","total","totalPages"}`, newest first, 20 per page; `userId` and `email` are `null` for a failed login with an unknown email, `doneBy` (the admin's email) is `null` if no admin was involved; `browser`/`system` belong to whoever did it; 400 like `/auth/activity`.
 - `GET /admin/users?search=&page=0` (both optional; `search` = part of the email, URL-encoded) → 200 `{"users":[{"id","email","role","locked","twoFactorEnabled","createdAt","fileCount"}],"page","totalPages","totalUsers"}`, 20 per page, sorted by email, empty list after the last page; 400 for a negative, too large (over 1,000,000) or non-numeric page, a search text over 254 characters or with control characters.
 - `POST /admin/users/{id}/lock`, `POST /admin/users/{id}/unlock` (no body) → 204, also if already locked/unlocked; 404 `{"error":"Not found"}`; 409 `{"error":"Admin accounts can't be locked or unlocked"}`.
 

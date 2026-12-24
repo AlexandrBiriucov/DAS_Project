@@ -447,6 +447,36 @@
               }
             }
           ]
+        },
+        {
+          "name": "Demo: security events as a normal user -> 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/admin/events",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "admin",
+                "events"
+              ]
+            },
+            "description": "The security events of all accounts are only for admins with 2FA."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('No numbers, only Forbidden', () => pm.expect(pm.response.json()).to.eql({ error: 'Forbidden' }));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

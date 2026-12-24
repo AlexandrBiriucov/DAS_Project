@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.domain.usecase;
 
 import com.faf.jiggly.pocket.domain.model.Role;
+import com.faf.jiggly.pocket.domain.model.SecurityEventPage;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.model.UserPage;
 import com.faf.jiggly.pocket.domain.model.UserSummary;
@@ -23,32 +24,25 @@ public class AdminService {
 
     private final UserRepository userRepository;
     private final DocumentRepository documentRepository;
+    private final AuditLog auditLog;
 
-
-
-    public AdminService(UserRepository userRepository, DocumentRepository documentRepository){
-
-
-        this.userRepository=userRepository;
-        this.documentRepository=documentRepository;
-
+    public AdminService(UserRepository userRepository, DocumentRepository documentRepository, AuditLog auditLog) {
+        this.userRepository = userRepository;
+        this.documentRepository = documentRepository;
+        this.auditLog = auditLog;
     }
 
-
-    public record Stats(long users, long locked,long withTwoFactor,long files){
-
-
+    /** {@code failedLogins}: wrong passwords and 2FA codes in the last 24 hours. */
+    public record Stats(long users, long locked, long withTwoFactor, long files, long failedLogins) {
     }
 
-    // Stats stats= new Stats(0, 0, 0, 0);
+    public Stats stats() {
+        return new Stats(userRepository.countUsers(), userRepository.countLocked(), userRepository.countTwoFactor(),
+                documentRepository.numberOfFiles(), auditLog.failedLoginsLastDay());
+    }
 
-
-    public Stats stats(){
-        return new Stats(userRepository.countUsers(), userRepository.countLocked(), userRepository.countTwoFactor(), documentRepository.numberOfFiles());
-        
-
-
-
+    public SecurityEventPage securityEvents(int page) {
+        return auditLog.securityEvents(page);
     }
 
     /** Emails are stored in lower case (UserService), so the search text must be too. */

@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import com.faf.jiggly.pocket.domain.model.AuditEventType;
+import com.faf.jiggly.pocket.domain.model.SecurityEventPage;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.model.UserPage;
 
@@ -66,6 +67,15 @@ public class AdminController {
                           @Max(value = 1_000_000, message = "Page is too large")
                           int page) {
         return adminService.users(search, page);
+    }
+
+    /** Failed attempts and admin actions of all accounts, newest first. */
+    @GetMapping("/events")
+    public SecurityEventPage events(@RequestParam(defaultValue = "0")
+                                    @Min(value = 0, message = "Page must not be negative")
+                                    @Max(value = 1_000_000, message = "Page is too large")
+                                    int page) {
+        return adminService.securityEvents(page);
     }
 
     @PostMapping("/users/{id}/lock")

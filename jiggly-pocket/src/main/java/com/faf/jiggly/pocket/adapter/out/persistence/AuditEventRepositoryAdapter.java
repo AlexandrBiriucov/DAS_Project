@@ -3,6 +3,7 @@ package com.faf.jiggly.pocket.adapter.out.persistence;
 import com.faf.jiggly.pocket.domain.model.Activity;
 import com.faf.jiggly.pocket.domain.model.AuditEvent;
 import com.faf.jiggly.pocket.domain.model.AuditEventType;
+import com.faf.jiggly.pocket.domain.model.SecurityEvent;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.AuditEventRepository;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -12,6 +13,8 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 /** The Postgres implementation of {@link AuditEventRepository}. Only named parameters, never values in the SQL text. */
 @Component
@@ -70,5 +73,44 @@ public class AuditEventRepositoryAdapter implements AuditEventRepository {
                 .param("userId", user.id())
                 .query(Integer.class)
                 .single();
+    }
+
+    @Override
+    public List<SecurityEvent> findByTypes(Set<AuditEventType> types, int size, int offset) {
+        // left join: an event without an account (unknown email) or without an admin must stay in the list
+        return jdbc.sql("""
+                select e.type, e.user_id, account.email, e.browser, e.system, admin.email as done_by, e.created_at
+                from audit_events e
+                left join users account on account.id = e.user_id
+                left join users admin on admin.id = e.actor_id
+                where e.type in (:types)
+                order by e.id desc
+                limit :size offset :offset
+                """)
+                .param("types", names(types))
+                .param("size", size)
+                .param("offset", offset)
+                .query((row, number) -> new SecurityEvent(
+                        AuditEventType.valueOf(row.getString("type")),
+                        row.getObject("user_id", UUID.class),
+                        row.getString("email"),
+                        row.getString("browser"),
+                        row.getString("system"),
+                        row.getString("done_by"),
+                        row.getTimestamp("created_at").toInstant()))
+                .list();
+    }
+
+    @Override
+    public int countByTypes(Set<AuditEventType> types, Instant moment) {
+        return jdbc.sql("select count(*) from audit_events where type in (:types) and created_at >= :moment")
+                .param("types", names(types))
+                .param("moment", Timestamp.from(moment))
+                .query(Integer.class)
+                .single();
+    }
+
+    private static List<String> names(Set<AuditEventType> types) {
+        return types.stream().map(Enum::name).toList();
     }
 }

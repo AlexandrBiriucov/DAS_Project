@@ -2,10 +2,13 @@ package com.faf.jiggly.pocket.domain.port;
 
 import com.faf.jiggly.pocket.domain.model.Activity;
 import com.faf.jiggly.pocket.domain.model.AuditEvent;
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
+import com.faf.jiggly.pocket.domain.model.SecurityEvent;
 import com.faf.jiggly.pocket.domain.model.UserId;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 /** Deliberately has no way to change an event. */
 public interface AuditEventRepository {
@@ -18,4 +21,10 @@ public interface AuditEventRepository {
     List<Activity> findByUser(UserId user, int size, int offset);
 
     int countByUser(UserId user);
+
+    /** Events of all accounts, only these types, the newest first. */
+    List<SecurityEvent> findByTypes(Set<AuditEventType> types, int size, int offset);
+
+    /** Counts the events of these types since {@code moment}. */
+    int countByTypes(Set<AuditEventType> types, Instant moment);
 }

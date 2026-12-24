@@ -431,7 +431,7 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | | not logged in | USER | ADMIN |
 |---|---|---|---|
 | `/files...` (list, upload, download, delete) | 401 | own files | 403 `{"error":"Forbidden"}`: admins have no files |
-| `/admin/...` | 401 | 403 | `/admin/stats`, `/admin/users` |
+| `/admin/...` | 401 | 403 | `/admin/stats`, `/admin/users`, `/admin/events` |
 | `/auth/me`, 2FA settings, logout | 401 | yes | yes |
 
 In the browser: log in as admin → you land on **Settings**, the menu has no "My files". Then F12 → Console:
@@ -444,7 +444,8 @@ gets 403 `Log in again with your two-factor code`. Phone lost: switch 2FA off in
 with the admin's email), log in and turn it on again.
 
 Statistics, as admin in the same console: `await (await fetch('/admin/stats')).json()` → for example
-`{users: 13, locked: 0, withTwoFactor: 4, files: 611}` (`users` counts all accounts, also the admin). As a normal user:
+`{users: 13, locked: 0, withTwoFactor: 4, files: 611, failedLogins: 2}` (`users` counts all accounts, also the admin;
+`failedLogins`: wrong passwords and 2FA codes in the last 24 hours). As a normal user:
 `{error: 'Forbidden'}`.
 
 User list, as admin: `await (await fetch('/admin/users')).json()` → 20 accounts per page, sorted by email; the next page
@@ -468,6 +469,14 @@ const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
 Then, as Alice: the next click or reload leads to the login page. Correct password → `Account locked` (403), wrong
 password → `Invalid credentials` like for everyone. After `/unlock` she can log in again (the old session stays ended)
 and her files are still there.
+
+Security events of all accounts, as admin: log in once with a wrong password in another browser, then
+
+```js
+console.table((await (await fetch('/admin/events')).json()).events)
+```
+Newest first, 20 per page (`?page=1`). Only failed or refused attempts and what admins did (`doneBy`): normal logins and
+logouts of other people are not shown. No `email`: a failed login with an unknown email. As a normal user → 403.
 
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
