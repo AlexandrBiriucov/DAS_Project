@@ -8,10 +8,12 @@
     <script src="/js/theme.js"></script>
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/views.css">
+    <link rel="stylesheet" href="/css/motion.css">
     <script type="module" src="/js/pages/login.js"></script>
 </head>
 <body>
-<main class="auth">
+<main id="login-view" class="auth">
     <section class="auth__panel">
         <div class="card">
             <p class="kicker">Welcome back</p>
@@ -46,5 +48,8 @@
         </div>
     </section>
 </main>
+
+<!-- start page and shared link (js/pages/public-views.js), chosen by #start or #link -->
+<div id="view" class="public" hidden></div>
 </body>
 </html>

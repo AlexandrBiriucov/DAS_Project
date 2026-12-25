@@ -2,6 +2,9 @@
 import { api } from "../api.js";
 import { setupPasswordToggles } from "../components/password-toggle.js";
 import { $, hideMessage, setBusy, showMessage } from "../dom.js";
+import { setupSounds } from "../sound.js";
+
+setupSounds();
 
 const form = $("#register-form");
 setupPasswordToggles(form);

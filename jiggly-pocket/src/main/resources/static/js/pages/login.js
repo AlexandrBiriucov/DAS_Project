@@ -4,12 +4,18 @@
 import { api } from "../api.js";
 import { setupPasswordToggles } from "../components/password-toggle.js";
 import { $, hideMessage, setBusy, showMessage } from "../dom.js";
+import { setupViews } from "../router.js";
+import { setupSounds } from "../sound.js";
+import { PUBLIC_VIEWS } from "./public-views.js";
+
+setupSounds();
 
 const FILES_PAGE = "/files.html";
 
 // the server's fixed messages for the code step (see "API contract" in CLAUDE.md)
 const INVALID_CODE = "Invalid code";      // wrong or already used code: stay on the code form
 const LOG_IN_FIRST = "Log in first";      // expired, 5 wrong codes, or no password step: start again
+const ACCOUNT_LOCKED = "Account locked";  // an admin locked the account during the login: start again
 
 const title = $("#login-title");
 const loginForm = $("#login-form");
@@ -27,9 +33,20 @@ if (new URLSearchParams(window.location.search).get("registered") === "1") {
     showMessage(infoBox, "Account created. You can log in now.", "success");
 }
 
+// api.js sent the user here after a 401: again only a flag, the text is fixed
+if (new URLSearchParams(window.location.search).get("expired") === "1") {
+    showMessage(infoBox, "Please log in. Your session has ended or you weren't logged in.", "success");
+}
+
+setupViews({ own: $("#login-view"), container: $("#view"), views: PUBLIC_VIEWS });
+
 // already logged in (session still valid): go straight to the files
 api.me({ redirectOn401: false })
-    .then(() => window.location.replace(FILES_PAGE))
+    .then(() => {
+        if ($("#view").hidden) {   // the start page and a shared link are for everyone
+            window.location.replace(FILES_PAGE);
+        }
+    })
     .catch(() => {});
 
 function clearMessages() {
@@ -104,6 +121,11 @@ codeForm.addEventListener("submit", async (event) => {
             // the server removed the marker: the password step must be done again
             showPasswordStep();
             showMessage(errorBox, `${error.message}. Enter your password again.`);
+            return;
+        }
+        if (error.message === ACCOUNT_LOCKED) {
+            showPasswordStep();
+            showMessage(errorBox, error.message);
             return;
         }
         // "Invalid code" (wrong or already used), 400 for a malformed code, network errors: stay here

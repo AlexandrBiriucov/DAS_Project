@@ -1,4 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke="#1de9b6" stroke-width="3" stroke-linejoin="round">
-  <path d="M24 4 L42 14 V34 L24 44 L6 34 V14 Z"/>
-  <path d="M24 16 V30 M17 23 H31"/>
+<svg xmlns="http://www.w3.org/2000/svg" id="safe" viewBox="0 0 64 64">
+  <polygon points="9.76,47.54 16.34,49.36 16.34,53.96 9.76,52.14" fill="var(--safe-foot, #1f4a42)" stroke="var(--safe-foot, #1f4a42)" stroke-width="2.4" stroke-linejoin="round"/>
+  <polygon points="31.38,53.52 37.96,55.34 37.96,59.94 31.38,58.12" fill="var(--safe-foot, #1f4a42)" stroke="var(--safe-foot, #1f4a42)" stroke-width="2.4" stroke-linejoin="round"/>
+  <polygon points="53.28,49.24 57.78,46.44 57.78,51.04 53.28,53.84" fill="var(--safe-foot, #1f4a42)" stroke="var(--safe-foot, #1f4a42)" stroke-width="2.4" stroke-linejoin="round"/>
+  <polygon points="41.72,24.38 58.04,14.30 58.04,47.30 41.72,57.38" fill="var(--safe-side, #2b655a)" stroke="var(--safe-side, #2b655a)" stroke-width="2.4" stroke-linejoin="round"/>
+  <polygon points="6.00,14.50 41.72,24.38 58.04,14.30 22.32,4.42" fill="var(--safe-top, #7fb8ab)" stroke="var(--safe-top, #7fb8ab)" stroke-width="2.4" stroke-linejoin="round"/>
+  <polygon points="6.00,14.50 41.72,24.38 41.72,57.38 6.00,47.50" fill="var(--safe-front, #438f80)" stroke="var(--safe-front, #438f80)" stroke-width="2.4" stroke-linejoin="round"/>
+  <g transform="matrix(0.94 0.26 0 1 6.00 14.50)"><rect x="3.500" y="3.500" width="31" height="26" rx="4" fill="var(--safe-side, #2b655a)"/></g>
+  <g transform="matrix(0.94 0.26 0 1 6.00 14.50)"><rect x="5" y="5" width="28" height="23" rx="3" fill="var(--safe-edge, #2f6e62)"/></g>
+  <g transform="matrix(0.94 0.26 0 1 5.73 14.67)"><rect x="5" y="5" width="28" height="23" rx="3" fill="var(--safe-edge, #2f6e62)"/></g>
+  <g transform="matrix(0.94 0.26 0 1 5.46 14.84)"><rect x="5" y="5" width="28" height="23" rx="3" fill="var(--safe-edge, #2f6e62)"/></g>
+  <g transform="matrix(0.94 0.26 0 1 5.18 15.00)"><rect x="5" y="5" width="28" height="23" rx="3" fill="var(--safe-edge, #2f6e62)"/></g>
+  <g transform="matrix(0.94 0.26 0 1 4.91 15.17)"><rect x="5" y="5" width="28" height="23" rx="3" fill="var(--safe-edge, #2f6e62)"/></g>
+  <g transform="matrix(0.94 0.26 0 1 4.64 15.34)"><rect x="5" y="5" width="28" height="23" rx="3" fill="var(--safe-door, #4f9d8d)"/></g>
+  <g transform="matrix(0.94 0.26 0 1 4.64 15.34)"><path d="M23 9.500 V18 a5 5 0 0 1 -10 0" fill="none" stroke="var(--safe-side, #2b655a)" stroke-width="4.600" stroke-linecap="round"/></g>
+  <g transform="matrix(0.94 0.26 0 1 4.37 15.51)"><path d="M23 9.500 V18 a5 5 0 0 1 -10 0" fill="none" stroke="var(--safe-side, #2b655a)" stroke-width="4.600" stroke-linecap="round"/></g>
+  <g transform="matrix(0.94 0.26 0 1 4.10 15.68)"><path d="M23 9.500 V18 a5 5 0 0 1 -10 0" fill="none" stroke="var(--safe-side, #2b655a)" stroke-width="4.600" stroke-linecap="round"/></g>
+  <g transform="matrix(0.94 0.26 0 1 3.82 15.84)"><path d="M23 9.500 V18 a5 5 0 0 1 -10 0" fill="none" stroke="var(--safe-side, #2b655a)" stroke-width="4.600" stroke-linecap="round"/></g>
+  <g transform="matrix(0.94 0.26 0 1 3.55 16.01)"><path d="M23 9.500 V18 a5 5 0 0 1 -10 0" fill="none" stroke="var(--safe-side, #2b655a)" stroke-width="4.600" stroke-linecap="round"/></g>
+  <g transform="matrix(0.94 0.26 0 1 3.28 16.18)"><path d="M23 9.500 V18 a5 5 0 0 1 -10 0" fill="none" stroke="var(--safe-pale, #e8f1ee)" stroke-width="4.600" stroke-linecap="round"/></g>
 </svg>

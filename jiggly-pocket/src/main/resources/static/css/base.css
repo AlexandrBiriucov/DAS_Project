@@ -1,25 +1,31 @@
 /*
- * Jiggly theme: every color, font and size lives here as a variable.
+ * Jiggly themes: every color, font and size lives here as a variable.
  * Components (css/components.css) use only these variables, never raw colors.
- * Two themes: dark (default, :root) and light (below), chosen with js/theme.js. A new color needs both values.
+ * A theme = one block [data-theme="..."] below + one line in js/components/theme-picker.js.
+ * js/theme.js puts the chosen one on <html>; the cards on the Settings page use the same attribute to show a preview.
  */
 :root {
-    color-scheme: dark;   /* scrollbars and native form controls */
+    --font-head: "Bahnschrift", "Arial Narrow", "Roboto Condensed", sans-serif;
+    --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 
-    --bg: #111315;
-    --bg-soft: #16191c;
-    --panel: #1b1f22;
-    --panel-2: #22272b;
-    --line: #2c3237;
-    --text: #f2f4f5;
-    --muted: #8b949a;
-    --dim: #3a4247;
-    --accent: #1de9b6;
-    --accent-dark: #12c497;
-    --accent-glow: rgba(29, 233, 182, 0.18);
-    --danger: #ff5c6c;
-    --danger-bg: rgba(255, 92, 108, 0.1);
-    --success-bg: rgba(29, 233, 182, 0.1);
+    --space: 1rem;
+    --radius: 8px;
+    --radius-lg: 12px;
+    --pill: 999px;
+
+    --qr-dark: #000000;                        /* QR code: always dark on light, scanners need the contrast */
+    --qr-light: #ffffff;
+}
+
+/* the same for every theme, or mixed from its own colors; a theme below may still set its own value */
+:root,
+[data-theme] {
+    color-scheme: dark;                        /* scrollbars and native form controls */
+
+    --accent-dark: color-mix(in srgb, var(--accent), black 14%);
+    --accent-glow: color-mix(in srgb, var(--accent), transparent 82%);
+    --danger-bg: color-mix(in srgb, var(--danger), transparent 90%);
+    --success-bg: color-mix(in srgb, var(--accent), transparent 90%);
 
     /* one color pair per file type (js/file-types.js): icon/text color and tile background */
     --type-image: #b7b1f2;
@@ -31,43 +37,92 @@
     --type-other: #c3ccd1;
     --type-other-bg: #2c3237;
 
-    --on-accent: #111315;                      /* text on an accent-colored button */
     --dots: rgba(255, 255, 255, 0.045);        /* background pattern */
-    --qr-dark: #000000;                        /* QR code: always dark on light, scanners need the contrast */
-    --qr-light: #ffffff;
-    --side-bg: #16191c;                        /* the menu has its own colors: dark in both themes */
-    --side-text: #f2f4f5;
-    --side-muted: #8b949a;
-    --side-hover: #22272b;
-
-    --font-head: "Bahnschrift", "Arial Narrow", "Roboto Condensed", sans-serif;
-    --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-
-    --space: 1rem;
-    --radius: 8px;
-    --radius-lg: 12px;
-    --pill: 999px;
     --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+
+    --side-bg: var(--bg-soft);                 /* the menu may have its own colors */
+    --side-text: var(--text);
+    --side-muted: var(--muted);
+    --side-hover: var(--panel-2);
+
+    /* the safe in the logo (img/logo.svg): light from above, shades of one color */
+    --safe-front: var(--safe);
+    --safe-top: color-mix(in srgb, var(--safe), white 36%);
+    --safe-door: color-mix(in srgb, var(--safe), white 9%);
+    --safe-edge: color-mix(in srgb, var(--safe), black 24%);
+    --safe-side: color-mix(in srgb, var(--safe), black 31%);
+    --safe-foot: color-mix(in srgb, var(--safe), black 49%);
+    --safe-pale: color-mix(in srgb, var(--safe), white 89%);
 }
 
-/* light theme: only colors, everything else stays the same */
-:root[data-theme="light"] {
-    color-scheme: light;
+/* ---------- dark themes; calm is the default (also for an unknown name) ---------- */
 
-    --bg: #f1f5f7;
-    --bg-soft: #f6f9fa;
-    --panel: #ffffff;
-    --panel-2: #ffffff;
-    --line: #dbe4e7;
-    --text: #14282b;
-    --muted: #56686d;
-    --dim: #b3c2c7;
-    --accent: #0b7f68;
-    --accent-dark: #096a57;
-    --accent-glow: rgba(11, 127, 104, 0.16);
-    --danger: #c02a3c;
-    --danger-bg: rgba(192, 42, 60, 0.08);
-    --success-bg: rgba(11, 127, 104, 0.08);
+:root,
+[data-theme="calm"] {
+    --bg: #141817;
+    --bg-soft: #191e1d;
+    --panel: #1d2322;
+    --panel-2: #262e2c;
+    --line: #303a37;
+    --text: #e9efec;
+    --muted: #9aa8a3;
+    --dim: #46534f;
+    --accent: #7dbdae;
+    --on-accent: #10201c;                      /* text on an accent-colored button */
+    --danger: #e58a8f;
+    --safe: #438f80;
+}
+
+[data-theme="neon"] {
+    --bg: #111315;
+    --bg-soft: #16191c;
+    --panel: #1b1f22;
+    --panel-2: #22272b;
+    --line: #2c3237;
+    --text: #f2f4f5;
+    --muted: #8b949a;
+    --dim: #3a4247;
+    --accent: #1de9b6;
+    --on-accent: #111315;
+    --danger: #ff5c6c;
+    --safe: #16c79c;
+}
+
+[data-theme="ocean"] {
+    --bg: #10151c;
+    --bg-soft: #141b24;
+    --panel: #19222d;
+    --panel-2: #212d3a;
+    --line: #2b3947;
+    --text: #eaf0f6;
+    --muted: #94a4b5;
+    --dim: #41536a;
+    --accent: #85b4e3;
+    --on-accent: #0d1a28;
+    --danger: #ef8a90;
+    --safe: #4a7fb5;
+}
+
+[data-theme="plum"] {
+    --bg: #17141b;
+    --bg-soft: #1c1822;
+    --panel: #231e2a;
+    --panel-2: #2d2736;
+    --line: #3a3245;
+    --text: #f1edf5;
+    --muted: #a79db3;
+    --dim: #544964;
+    --accent: #c3a6e0;
+    --on-accent: #21152e;
+    --danger: #f08c9c;
+    --safe: #8265a6;
+}
+
+/* ---------- light themes ---------- */
+
+[data-theme="light"],
+[data-theme="sand"] {
+    color-scheme: light;
 
     --type-image: #534ab7;
     --type-image-bg: #eeedfe;
@@ -78,16 +133,45 @@
     --type-other: #4a5a60;
     --type-other-bg: #e6ecee;
 
-    --on-accent: #ffffff;
     --dots: rgba(20, 40, 43, 0.06);
-    --qr-dark: #000000;
-    --qr-light: #ffffff;
+    --shadow: 0 18px 40px rgba(20, 40, 43, 0.12);
+}
+
+[data-theme="light"] {
+    --bg: #f1f5f7;
+    --bg-soft: #f6f9fa;
+    --panel: #ffffff;
+    --panel-2: #ffffff;
+    --line: #dbe4e7;
+    --text: #14282b;
+    --muted: #56686d;
+    --dim: #b3c2c7;
+    --accent: #0b7f68;
+    --on-accent: #ffffff;
+    --danger: #c02a3c;
+    --safe: #2f9480;
+
     --side-bg: #0d3b3a;
     --side-text: #ffffff;
     --side-muted: #b5cccb;
     --side-hover: #164c4a;
+}
 
-    --shadow: 0 18px 40px rgba(20, 40, 43, 0.12);
+[data-theme="sand"] {
+    --bg: #ece5d8;
+    --bg-soft: #f7f2e8;
+    --panel: #fbf8f1;
+    --panel-2: #fbf8f1;
+    --line: #d6cab4;
+    --text: #2e271c;
+    --muted: #6b5f4d;
+    --dim: #b9a988;
+    --accent: #75591c;
+    --on-accent: #ffffff;
+    --danger: #a8323a;
+    --safe: #b08d45;
+
+    --side-hover: #e9e0cf;
 }
 
 *,

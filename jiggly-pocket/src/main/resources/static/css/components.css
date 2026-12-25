@@ -21,6 +21,13 @@
     text-decoration: none;
 }
 
+/* the safe, drawn with the --safe-* colors of the theme (safeLogo() in js/dom.js) */
+.safe {
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+}
+
 /* ---------- buttons: pills, outline by default, filled accent for the main action ---------- */
 
 .btn {
@@ -254,8 +261,8 @@
 .icon--logout { --icon: url("/img/icon-logout.svg"); }
 .icon--settings { --icon: url("/img/icon-settings.svg"); }
 .icon--user { --icon: url("/img/icon-user.svg"); }
-.icon--sun { --icon: url("/img/icon-sun.svg"); }
-.icon--moon { --icon: url("/img/icon-moon.svg"); }
+.icon--sound { --icon: url("/img/icon-sound.svg"); }
+.icon--mute { --icon: url("/img/icon-mute.svg"); }
 .icon--search { --icon: url("/img/icon-search.svg"); }
 .icon--upload { --icon: url("/img/icon-upload.svg"); }
 .icon--download { --icon: url("/img/icon-download.svg"); }
@@ -266,6 +273,25 @@
 .icon--pdf { --icon: url("/img/icon-pdf.svg"); }
 .icon--text { --icon: url("/img/icon-text.svg"); }
 .icon--other { --icon: url("/img/icon-other.svg"); }
+.icon--home { --icon: url("/img/icon-home.svg"); }
+.icon--folder { --icon: url("/img/icon-folder.svg"); }
+.icon--star { --icon: url("/img/icon-star.svg"); }
+.icon--star-on { --icon: url("/img/icon-star-on.svg"); }
+.icon--share { --icon: url("/img/icon-share.svg"); }
+.icon--clock { --icon: url("/img/icon-clock.svg"); }
+.icon--more { --icon: url("/img/icon-more.svg"); }
+.icon--edit { --icon: url("/img/icon-edit.svg"); }
+.icon--plus { --icon: url("/img/icon-plus.svg"); }
+.icon--eye { --icon: url("/img/icon-eye.svg"); }
+.icon--close { --icon: url("/img/icon-close.svg"); }
+.icon--users { --icon: url("/img/icon-users.svg"); }
+.icon--log { --icon: url("/img/icon-log.svg"); }
+.icon--check { --icon: url("/img/icon-check.svg"); }
+.icon--alert { --icon: url("/img/icon-alert.svg"); }
+.icon--device { --icon: url("/img/icon-device.svg"); }
+.icon--link { --icon: url("/img/icon-link.svg"); }
+.icon--grid { --icon: url("/img/icon-grid.svg"); }
+.icon--restore { --icon: url("/img/icon-restore.svg"); }
 
 /* colors of a file type, used by the tiles and the file rows */
 .type--image { background-color: var(--type-image-bg); color: var(--type-image); }

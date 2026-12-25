@@ -1,12 +1,19 @@
-// Settings page (settings.html): account, theme, two-factor authentication (2FA) on and off.
+// Settings page (settings.html): account, theme, sound and motion, two-factor authentication (2FA) on and off.
 // The server checks everything (session, CSRF, password, codes, replay); this page only shows the forms
 // and the server's own messages.
 import { api, goToLogin } from "../api.js";
+import { accountCards } from "../components/account-cards.js";
+import { feelSettings } from "../components/feel-settings.js";
 import { setupPasswordToggles } from "../components/password-toggle.js";
 import { clearQrCode, drawQrCode } from "../components/qr-code.js";
 import { renderSidebar } from "../components/sidebar.js";
-import { themeSwitch } from "../components/theme-switch.js";
+import { themePicker } from "../components/theme-picker.js";
 import { $, hideMessage, setBusy, showMessage } from "../dom.js";
+import { setupViews } from "../router.js";
+import { setupSounds } from "../sound.js";
+import { userViews } from "./views.js";
+
+setupSounds();
 
 const NOT_LOGGED_IN = "Not logged in";
 const ALREADY_ENABLED = "2FA is already enabled";
@@ -148,8 +155,11 @@ async function start() {
     }
     renderSidebar($("#sidebar"), me);
     $("#account-email").textContent = me.email;
-    $("#theme-switch").append(themeSwitch("btn"));
+    $("#theme-picker").append(themePicker());
+    $("#feel-settings").append(...feelSettings());
+    $("#account-cards").append(...await accountCards(me));
     showState(me.twoFactorEnabled);
+    setupViews({ own: $("#settings-view"), container: $("#view"), views: userViews(me) });
 }
 
 start();
