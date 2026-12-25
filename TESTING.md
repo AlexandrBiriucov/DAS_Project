@@ -213,6 +213,17 @@ versions are refused:
 docker compose exec nginx sh -c "echo | openssl s_client -connect 127.0.0.1:8443 -tls1_1 -cipher ALL:@SECLEVEL=0 2>&1 | grep alert"   # protocol version
 docker compose exec nginx sh -c "echo | openssl s_client -connect 127.0.0.1:8443 -tls1_3 2>&1 | grep New"                              # TLSv1.3
 ```
+The visitor's address (H.3): faked addresses don't help against the login limit. In PowerShell, in a scratch folder with
+`Get-Xsrf` and `bob.json` from section 4 (put a wrong password into `bob.json`):
+
+```powershell
+curl.exe -k -s -c x.txt https://localhost/auth/csrf
+1..6 | ForEach-Object { curl.exe -k -s -b x.txt -H "X-XSRF-TOKEN: $(Get-Xsrf x.txt)" -H "Content-Type: application/json" -H "X-Real-IP: 9.9.9.$_" -H "X-Forwarded-For: 9.9.9.$_" --data-binary "@bob.json" https://localhost/auth/login; "" }
+```
+Expected: 5 times `Invalid credentials`, then `Too many attempts`, although every request claims another address.
+Docker Desktop on Windows hides the visitors' addresses: nginx sees Docker's own address for requests from this computer,
+so different visitors can still look like one here. On a Linux server nginx should see the real ones (check after deploying).
+
 A new certificate: `docker compose rm -sf nginx`, `docker volume rm das_project_certs`, `docker compose up -d`.
 
 Check what the container gets and how it runs (no secrets are printed, only names):

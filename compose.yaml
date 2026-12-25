@@ -44,6 +44,8 @@ services:
       JIGGLY_STORAGE_DIR: /data/uploads
       # behind nginx everything is HTTPS, so cookies may never travel unencrypted
       JIGGLY_SECURE_COOKIES: "true"
+      # the visitor's address, written by nginx (nginx.conf); safe only because nobody but nginx can reach the app
+      JIGGLY_CLIENT_ADDRESS_HEADER: X-Real-IP
     volumes:
       - uploads:/data/uploads
     depends_on:

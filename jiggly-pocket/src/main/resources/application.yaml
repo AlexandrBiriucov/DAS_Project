@@ -49,6 +49,13 @@ logging:
     org.hibernate.orm.jdbc.bind: off
 
 server:
+  # The visitor's address comes from the connection; behind nginx that would always be nginx itself. compose.yaml names
+  # the header in which nginx writes the real address. Empty (local "java -jar" runs): no header is believed, because
+  # without nginx in front anybody could write a faked address into it.
+  forward-headers-strategy: none
+  tomcat:
+    remoteip:
+      remote-ip-header: ${JIGGLY_CLIENT_ADDRESS_HEADER:}
   error:
     # errors never reveal internals
     include-stacktrace: never
