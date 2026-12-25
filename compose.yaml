@@ -20,6 +20,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    networks: [database]
     restart: unless-stopped
 
   jiggly-pocket:
@@ -46,9 +47,28 @@ services:
     depends_on:
       postgres:
         condition: service_healthy   # start the app only once Postgres accepts connections
+    # no "ports": the app can't be reached from outside, only by nginx inside Docker
+    networks: [web, database]
+
+  # HTTPS: the only way in, https://localhost
+  nginx:
+    container_name: "jiggly-nginx"
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    volumes:
+      - certs:/certs   # private key and certificate, made at the first start (nginx/40-certificate.sh)
+    depends_on:
+      - jiggly-pocket
     ports:
-      - "8081:8080"
+      - "443:8443"
+    networks: [web]   # nginx can't reach the database
+
+networks:
+  web:
+  database:
 
 volumes:
   postgres-data:
   uploads:
+  certs:

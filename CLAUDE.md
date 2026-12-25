@@ -21,7 +21,7 @@ change should keep (or add) the tests that prove it.
 ## Stack
 - Java 25, Spring Boot 4.1.4, Maven multi-module (parent `pom.xml`, module `jiggly-pocket`); versions come from Spring Boot's BOM
 - PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Spring Session JDBC, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`; `V3__add_roles.sql`: `role`, `locked` on `users`; `V4__add_pending_logins.sql`: `pending_logins`; `V5__add_sessions.sql`: `spring_session*`; `V6__add_login_attempts.sql`: `login_attempts`; `V7__add_audit_events.sql`: `audit_events`)
-- Docker (`jiggly-pocket/Dockerfile`, `compose.yaml`): services `postgres` and `jiggly-pocket` (app on `http://localhost:8081`); named volumes `postgres-data` and `uploads`
+- Docker (`jiggly-pocket/Dockerfile`, `compose.yaml`): services `postgres`, `jiggly-pocket` (not published) and `nginx` (`nginx/`, the only way in: `https://localhost`); named volumes `postgres-data`, `uploads` and `certs`
 - Tests: JUnit 5 + Testcontainers. All `@SpringBootTest` tests import `TestcontainersConfiguration` (Postgres 17, `@ServiceConnection`), so **Docker Desktop must be running to run the tests**.
 - Run tests: `mvn -pl jiggly-pocket -am test` (Windows: `.\mvnw.cmd -pl jiggly-pocket -am test`)
 - How to run and test by hand (local `java -jar` + compose Postgres, or full `docker compose up --build`): see `TESTING.md`
@@ -83,7 +83,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 3. **Database** — DONE: Postgres 17 in compose (loopback only, volume, healthcheck), Flyway `V1__init.sql`, JPA adapters for both repository ports (in-memory repos removed), Testcontainers for all Spring tests, uploads in the `uploads` volume owned by `spring`, full `docker compose up --build` on port 8081
 4. **Features** — DONE: list my files (`GET /files`), delete file (`DELETE /files/{id}`, row + encrypted file); 4.3 (real content type on download) skipped, see below
 5. **Frontend** — 5.1–5.11 DONE (5.8: the user's ZAP run through the browser is left), next merge `frontend` into `main` (see Phase 5 below): plain HTML/JS in `static/`, no framework, no build step.
-6. **HTTPS**: nginx container with self-signed cert, HTTP→HTTPS redirect, HSTS, cookie `secure: true`, only nginx exposed
+6. **HTTPS** — IN PROGRESS, see "Phase HTTPS" below
 7. **Hardening**: login rate limiting, audit log, stricter email validation (see Known limitations), README
 - **2FA** — DONE in the API (merged into `main`): optional TOTP two-factor authentication, see "Phase 2FA" below. The web UI doesn't support it yet. The frontend (Phase 5) uses "API contract for the frontend" below; keep it stable.
 After Phase 5: see "Roadmap — upcoming features" below (draft, can change).
@@ -174,6 +174,12 @@ Steps:
 - L.3 — DONE: table `audit_events` (`V7__add_audit_events.sql`), enum `AuditEventType`, `AuditLog` (domain), `AuditTrail` (what the controllers call; adds browser and system). Written after the action, only if it really happened; a failure to write never breaks the action (ERROR in the server log). Kept for 90 days. Refused attempts (429) and file actions are not recorded. Tests: "audit log" in `SessionListTests` and `TwoFactorApiTests`, `adminLocksAndUnlocksExactlyOneUser`, `AuditLogTests`.
 - L.4 — DONE (mostly written by the user): `GET /auth/activity` (`ActivityController` → `AuditLog.activityOf`), pages of 20, newest first, user id only from the session. Says that an admin did something (`byAdmin`), never which one. Don't put `@Validated` on a controller class: `@Min`/`@Max` on parameters work without it, with it a bad value gives a 500. Tests: "recent activity" in `SessionListTests`.
 - L.5 — DONE: `GET /admin/events` (`AdminService` → `AuditLog.securityEvents`), pages of 20. Data minimisation: admins see only `AuditLog.SHOWN_TO_ADMINS` (failed or refused attempts, admin actions), never when somebody normally logs in or out; a new `AuditEventType` stays hidden until it is added there. `/admin/stats` has `failedLogins` (last 24 hours). Tests: "L.5" in `RoleAccessTests`.
+
+## Phase HTTPS — H.1 DONE, next H.2, branch `feature/https`
+- H.1 — DONE: `nginx/` (`Dockerfile`, `nginx.conf`, `40-certificate.sh`), not root, HTTPS on port 443, the app has no published port. nginx is only in the network `web`, Postgres only in `database`. The self-signed certificate is made at the first start in the volume `certs` (never in git or the image). nginx must never write uploads or downloads to its disk (`proxy_request_buffering off`, `proxy_max_temp_file_size 0`) and logs no IP addresses or URLs (access log off, error log only `crit`). `client_max_body_size` must stay equal to the app's multipart limit. Shell scripts need LF (`.gitattributes`).
+- H.2 — HTTP → HTTPS redirect, `Secure` cookies in Docker (mode A stays plain HTTP), only TLS 1.2 and 1.3.
+- H.3 — real client address from nginx, only trusted from nginx (login limits).
+- H.4 — HSTS (prepared, switched on only on the real server), nginx image in Trivy and Dependabot, docs, threat model.
 
 ## Phase 4 (features) — DONE
 - 4.1 `GET /files` — DONE: the logged-in user's files (owner from the session, never from the request), newest first, as `{id, title, description, createdAt}`; `description` is always present, `null` when empty; never `path` or the owner id (domain record `DocumentSummary` has no such fields). Spring Data derived query `findByUserIdOrderByCreatedAtDescIdDesc`.
@@ -292,11 +298,12 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 ## Known limitations (for the threat model)
 - The app connects as the database owner (`POSTGRES_USER`). A separate low-privilege runtime role (only SELECT/INSERT/UPDATE/DELETE on the two tables) would be extra hardening.
 - The database volume is not encrypted: user emails, BCrypt hashes and file metadata (names, descriptions) are readable by anyone with access to the Docker host. File contents are safe (AES-256-GCM, key not in the database).
-- The app port 8081 is published on all network interfaces, over plain HTTP, until Phase 6 (nginx + HTTPS, only nginx exposed).
+- The HTTPS certificate is self-signed until the deployment (Let's Encrypt): the browser warns, and a user who always clicks the warning away wouldn't notice a fake server.
+- Uploads larger than Tomcat's threshold (0 bytes, so all) lie unencrypted in the app's temp folder while the request runs, then they are deleted (seen in H.1). Fix: `spring.servlet.multipart.file-size-threshold` = the upload limit, so they stay in memory.
 - Changing `JIGGLY_ENCRYPTION_KEY` also ends all sessions (the cookie signature depends on it).
 - The email check is loose: the standard `@Email` accepts odd values, e.g. `bob@test.com'`, `bob@test.com0w45pz4p`, `zj{@3079*7459}zj` (registered by the ZAP active scan). Harmless today (parameterized queries store them as plain data, JSON responses, the frontend must use `textContent`), but to do in Phase 7: a stricter rule (e.g. a `@Pattern` allowlist for the local part and a real domain with a dot and a letters-only TLD), with tests for these ZAP values; existing odd accounts stay in the database and can still log in.
 - The app's database user could change or delete audit events (it owns the tables). A separate low-privilege user, or a copy outside the server, would prevent that.
-- In Docker (port 8081) and later behind nginx, all clients may reach the app with the same IP address, so they count as one sender. With nginx (HTTPS phase): take the address from nginx only (`server.forward-headers-strategy` plus trusted proxy), otherwise the limit per sender hits everyone.
+- In Docker (behind nginx, until H.3) all clients may reach the app with the same IP address, so they count as one sender. With nginx (HTTPS phase): take the address from nginx only (`server.forward-headers-strategy` plus trusted proxy), otherwise the limit per sender hits everyone.
 - Attackers with many computers can slow down the login of one account for everybody (after 200 attempts one per minute); the price for limiting them at all.
 - Until the first admin has turned on 2FA, the admin password alone is enough: whoever has it could set up 2FA with their own phone. So turn it on right after the first login; there are no recovery codes, a lost phone means resetting 2FA in the database.
 - Somebody who knows the password still gets about 100 guesses of 2FA codes a day per sender, about 220 with many senders (3 of 1,000,000 codes are valid at a time: under 0.1 % a day). The user will see it in "Recent activity" (L.4).
