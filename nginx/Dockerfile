@@ -1,7 +1,7 @@
 # nginx in front of the app: the only container that can be reached from outside.
 # The official image, because it gets new nginx versions first. It would start as root, so "USER nginx" below: our
 # nginx.conf needs no root rights (ports above 1024, temporary files only in /tmp).
-FROM nginx:1.30-alpine
+FROM nginx:1.31-alpine
 
 # security updates since the image was built, and openssl to make the certificate
 RUN apk upgrade --no-cache && apk add --no-cache openssl \
