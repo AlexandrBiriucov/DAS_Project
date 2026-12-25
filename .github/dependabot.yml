@@ -44,3 +44,12 @@ updates:
       # the Java version is also part of this image's tag (3.9-eclipse-temurin-25), so a "small" Maven update
       # can bring a new Java version: update this one by hand
       - dependency-name: maven
+
+  # The image in nginx/Dockerfile
+  - package-ecosystem: docker
+    directory: /nginx
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7

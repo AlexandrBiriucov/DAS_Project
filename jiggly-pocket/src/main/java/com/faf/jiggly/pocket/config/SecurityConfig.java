@@ -140,9 +140,10 @@ public class SecurityConfig {
      * sends it back in the X-XSRF-TOKEN header. Other sites cannot read it (same-origin policy).
      */
     @Bean
-    public CsrfTokenRepository csrfTokenRepository() {
+    public CsrfTokenRepository csrfTokenRepository(@Value("${server.servlet.session.cookie.secure}") boolean secure) {
         var repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-        repository.setCookieCustomizer(cookie -> cookie.sameSite("Strict").path("/"));
+        // "secure" must be set here: the app itself only sees plain http from nginx and would leave it out
+        repository.setCookieCustomizer(cookie -> cookie.sameSite("Strict").path("/").secure(secure));
         return repository;
     }
 

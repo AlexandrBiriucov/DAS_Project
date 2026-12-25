@@ -11,7 +11,10 @@ import org.springframework.context.annotation.Import;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.CookieManager;
 import java.net.HttpCookie;
 import java.net.URI;
@@ -39,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "server.servlet.session.cookie.secure=false",
                 "spring.servlet.multipart.max-file-size=1MB",
                 "spring.servlet.multipart.max-request-size=1MB",
+                "server.tomcat.basedir=target/test-tomcat",   // so a test can look into Tomcat's temporary files
         })
 @Import(TestcontainersConfiguration.class)
 class ApiFlowTests {
@@ -956,4 +960,58 @@ class ApiFlowTests {
         assertThat(body(tooLong)).isEqualTo("{\"error\":\"File name must be at most 255 characters\"}");
     }
 
+    // ---------- files never touch the disk unencrypted ----------
+
+    /** Tomcat's temporary files for uploads, e.g. .../work/Tomcat/localhost/ROOT/upload_..._00000001.tmp */
+    private static List<Path> temporaryUploads() {
+        try (var files = Files.walk(Path.of("target/test-tomcat"))) {
+            return files.filter(file -> file.getFileName().toString().startsWith("upload_")).toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
+
+    @Test
+    void uploadIsNeverWrittenToATemporaryFile() throws Exception {
+        var client = newClient();
+        var email = uniqueEmail();
+        register(client, email, PASSWORD);
+        login(client, email, PASSWORD);
+        var content = "private text ".repeat(50_000);   // 650 KB, the limit in these tests is 1 MB
+        var body = ("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"private.txt\"\r\n\r\n"
+                + content + "\r\n--b--\r\n").getBytes(StandardCharsets.UTF_8);
+        var seen = new ArrayList<Path>();
+        var checked = new boolean[1];
+
+        // a temporary file exists only while the upload runs, so the upload pauses near its end to look for one
+        var pausingBody = new ByteArrayInputStream(body) {
+            @Override
+            public synchronized int read(byte[] target, int offset, int length) {
+                if (!checked[0] && available() < 50_000) {
+                    checked[0] = true;
+                    for (int i = 0; i < 20 && seen.isEmpty(); i++) {
+                        seen.addAll(temporaryUploads());
+                        pause();
+                    }
+                }
+                return super.read(target, offset, length);
+            }
+
+            private void pause() {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        var response = client.send(HttpRequest.newBuilder(URI.create(url("/files/upload")))
+                .header("Content-Type", "multipart/form-data; boundary=b")
+                .header("X-XSRF-TOKEN", csrfToken(client))
+                .POST(HttpRequest.BodyPublishers.ofInputStream(() -> pausingBody)).build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(201);
+        assertThat(checked[0]).isTrue();
+        assertThat(seen).isEmpty();
+    }
+}

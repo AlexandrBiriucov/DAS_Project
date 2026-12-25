@@ -108,7 +108,8 @@ public class AuthController {
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request,
                                    HttpServletRequest httpRequest,
                                    HttpServletResponse httpResponse) {
-        // the address of the connection, never a header like X-Forwarded-For: anybody can write anything into that
+        // the address of the connection (behind nginx: the one nginx saw, see application.yaml); never read a header
+        // like X-Forwarded-For here: anybody can write anything into that
         var ip = httpRequest.getRemoteAddr();
         var wait = loginThrottle.tryAttempt(request.email(), ip);
         if (wait.isPresent()) {

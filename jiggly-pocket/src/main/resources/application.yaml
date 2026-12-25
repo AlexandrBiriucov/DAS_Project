@@ -38,6 +38,9 @@ spring:
     multipart:
       max-file-size: 10MB
       max-request-size: 10MB
+      # uploads stay in memory until they are encrypted. Without this, Tomcat writes them unencrypted into a
+      # temporary  file first. Aalways the same value as the size limit, so no allowed file is too big for memory.
+      file-size-threshold: ${spring.servlet.multipart.max-file-size}
 
 logging:
   level:
@@ -46,6 +49,13 @@ logging:
     org.hibernate.orm.jdbc.bind: off
 
 server:
+  # The visitor's address comes from the connection; behind nginx that would always be nginx itself. compose.yaml names
+  # the header in which nginx writes the real address. Empty (local "java -jar" runs): no header is believed, because
+  # without nginx in front anybody could write a faked address into it.
+  forward-headers-strategy: none
+  tomcat:
+    remoteip:
+      remote-ip-header: ${JIGGLY_CLIENT_ADDRESS_HEADER:}
   error:
     # errors never reveal internals
     include-stacktrace: never
@@ -58,7 +68,9 @@ server:
       cookie:
         http-only: true
         same-site: strict
-        secure: false   # temporary for local http, set to true at the end
+        # true: the browser sends the session and CSRF cookies only over HTTPS. Set in compose.yaml (behind nginx);
+        # false only for local "java -jar" runs, which use plain http on this computer
+        secure: ${JIGGLY_SECURE_COOKIES:false}
 
 jiggly:
   encryption-key: ${JIGGLY_ENCRYPTION_KEY}

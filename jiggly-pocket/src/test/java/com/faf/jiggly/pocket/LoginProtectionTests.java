@@ -39,6 +39,7 @@ class LoginProtectionTests {
                     .map(HttpCookie::getValue).findFirst().orElseThrow();
             return client.send(HttpRequest.newBuilder(uri(path)).header("X-XSRF-TOKEN", token)
                     .header("Content-Type", "application/json").header("X-Forwarded-For", forwardedFor)
+                    .header("X-Real-IP", forwardedFor).header("Forwarded", "for=" + forwardedFor)
                     .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
                     .build(), HttpResponse.BodyHandlers.ofString());
         }
@@ -64,7 +65,7 @@ class LoginProtectionTests {
                 assertThat(wrong.body()).isEqualTo("{\"error\":\"Invalid credentials\"}");
             }
 
-            // a faked X-Forwarded-For doesn't make anybody a new sender
+            // a faked address in a header doesn't make anybody a new sender
             var blocked = post("/auth/login", email, PASSWORD, "10.0.0.99");
             assertThat(blocked.statusCode()).isEqualTo(429);
             assertThat(blocked.body()).isEqualTo("{\"error\":\"Too many attempts. Try again in 1 minute\"}");
