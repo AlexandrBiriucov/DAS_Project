@@ -38,6 +38,9 @@ spring:
     multipart:
       max-file-size: 10MB
       max-request-size: 10MB
+      # uploads stay in memory until they are encrypted. Without this, Tomcat writes them unencrypted into a
+      # temporary  file first. Aalways the same value as the size limit, so no allowed file is too big for memory.
+      file-size-threshold: ${spring.servlet.multipart.max-file-size}
 
 logging:
   level:

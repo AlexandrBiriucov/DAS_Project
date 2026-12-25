@@ -58,7 +58,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 - Input validation: email max 254, password 8–128 chars and ≤ 72 bytes (BCrypt limit, enforced in `UserService`), description max 500, file name (title) max 255. Database column limits match these. No control characters (U+0000–U+001F, U+007F, incl. the NUL byte) in email, description or file name, and no `"` in the file name (`InputRules`) → 400 before anything reaches the database.
 - Download: owner check; "not found", "not yours" and "record exists but encrypted file missing" all return 404 `{"error":"Not found"}` (no IDOR probing, never a 500).
 - Uploads: type detected from bytes, allowlist, extension must match, size limit.
-- Files encrypted before touching disk; stored names are UUIDs (no path traversal).
+- Files encrypted before touching disk, also no temporary file: `multipart.file-size-threshold` must stay equal to `max-file-size`, nginx must not buffer on disk; stored names are UUIDs (no path traversal).
 - Downloads served as `application/octet-stream` attachment (no stored XSS).
 - Secrets come from environment / `.env` (never committed). Never hardcode keys.
 - Database access: only Spring Data derived queries or parameterized JPQL/SQL — never SQL built by string concatenation.
@@ -299,7 +299,7 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 - The app connects as the database owner (`POSTGRES_USER`). A separate low-privilege runtime role (only SELECT/INSERT/UPDATE/DELETE on the two tables) would be extra hardening.
 - The database volume is not encrypted: user emails, BCrypt hashes and file metadata (names, descriptions) are readable by anyone with access to the Docker host. File contents are safe (AES-256-GCM, key not in the database).
 - The HTTPS certificate is self-signed until the deployment (Let's Encrypt): the browser warns, and a user who always clicks the warning away wouldn't notice a fake server.
-- Uploads larger than Tomcat's threshold (0 bytes, so all) lie unencrypted in the app's temp folder while the request runs, then they are deleted (seen in H.1). Fix: `spring.servlet.multipart.file-size-threshold` = the upload limit, so they stay in memory.
+- Uploads are kept in memory (up to 10 MB each, see T20): very many at the same time could fill it. A limit of parallel connections per client in nginx would help (after H.3). Chosen on purpose for small files: the whole file is checked (Tika, GCM tag) before anything is stored or sent. Large files would need streaming with encryption in separately sealed pieces (order and number protected too), or uploads directly to a storage service like S3 (new `FileStorage` adapter).
 - Changing `JIGGLY_ENCRYPTION_KEY` also ends all sessions (the cookie signature depends on it).
 - The email check is loose: the standard `@Email` accepts odd values, e.g. `bob@test.com'`, `bob@test.com0w45pz4p`, `zj{@3079*7459}zj` (registered by the ZAP active scan). Harmless today (parameterized queries store them as plain data, JSON responses, the frontend must use `textContent`), but to do in Phase 7: a stricter rule (e.g. a `@Pattern` allowlist for the local part and a real domain with a dot and a letters-only TLD), with tests for these ZAP values; existing odd accounts stay in the database and can still log in.
 - The app's database user could change or delete audit events (it owns the tables). A separate low-privilege user, or a copy outside the server, would prevent that.
@@ -343,6 +343,11 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
   - Checked: `@Max(1_000_000)` in the controllers already refuses such pages with 400 (tests in `RoleAccessTests`, `SessionListTests`), but CodeQL doesn't know this annotation.
   - Fixed: `AuditLog.offsetOf` calculates as `long`, which can't overflow here, so the domain doesn't depend on the controller's check.
   - Proof: `AuditLogTests.aHugePageNumberNeverBecomesANegativeOffset` (fails with `int`).
+
+- T20 — uploads were unencrypted on the disk for a moment — FOUND while testing nginx (H.1), FIXED.
+  - Found: Tomcat wrote every upload into a temporary file, unencrypted, and deleted it after the request. Somebody with access to the server's disk could have read or restored it, although we promise "encrypted before it touches the disk".
+  - Fixed: `file-size-threshold` = `max-file-size` in `application.yaml`, so uploads stay in memory. nginx has its temporary files switched off too.
+  - Proof: `ApiFlowTests.uploadIsNeverWrittenToATemporaryFile` looks for the file while an upload is running (fails without the setting); nginx checked by hand (H.1).
 
 - ZAP false positive — "SQL injection" on `POST /auth/register` — CAUSE FIXED.
   - Cause: with several validation errors, `GlobalExceptionHandler` returned the first one, but Bean Validation reports violations in no fixed order (a HashSet). The identical request `{"email":"short@test.com AND 1=2 --","password":"1234567"}` returned sometimes "Invalid email", sometimes the password message; ZAP saw the response change with its SQL payload and reported injection. There is no SQL injection: Spring Data queries are parameterized and the request never reaches the database.
