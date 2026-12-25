@@ -60,6 +60,9 @@ services:
     build:
       context: .
       dockerfile: nginx/Dockerfile
+    environment:
+      # HSTS, only for the real server (.env there); empty = off
+      JIGGLY_HSTS_SECONDS: ${JIGGLY_HSTS_SECONDS:-}
     volumes:
       - certs:/certs   # private key and certificate, made at the first start (nginx/40-certificate.sh)
     depends_on:

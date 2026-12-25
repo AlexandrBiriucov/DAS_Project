@@ -132,7 +132,7 @@ pushes to other branches.
 
 ### Docker image scan (Trivy)
 
-`.github/workflows/dockerimage-scan.yml`: builds our Docker image and looks for known vulnerabilities in it (Ubuntu
+`.github/workflows/dockerimage-scan.yml`: builds our Docker images (app and nginx) and looks for known vulnerabilities in them (Linux
 packages, Java libraries, other programs). It runs on pull requests into `main`, on `main` and every Monday. Red means:
 a HIGH or CRITICAL vulnerability **that already has a fix**. The tables at the end of the log show what and where.
 
@@ -223,6 +223,20 @@ curl.exe -k -s -c x.txt https://localhost/auth/csrf
 Expected: 5 times `Invalid credentials`, then `Too many attempts`, although every request claims another address.
 Docker Desktop on Windows hides the visitors' addresses: nginx sees Docker's own address for requests from this computer,
 so different visitors can still look like one here. On a Linux server nginx should see the real ones (check after deploying).
+
+Too many uploads at once (H.4): one visitor may have 10 `POST` requests running at the same time, the next one gets `429`
+`Too many requests at the same time`. To see it (with `alice-docker.txt` logged in, section 4; a file of about 1 MB, e.g. `big.txt`):
+
+```powershell
+"some ordinary text " * 50000 | Set-Content big.txt
+$t = Get-Xsrf alice-docker.txt
+1..15 | ForEach-Object { Start-Process curl.exe -NoNewWindow -ArgumentList "-k -s -b alice-docker.txt -H `"X-XSRF-TOKEN: $t`" -F file=@big.txt --limit-rate 200K -w `" %{http_code}\n`" https://localhost/files/upload" }
+```
+Expected after a few seconds: 10 times `201`, 5 times `429`.
+
+HSTS (H.4) is **off** locally and must stay off: `docker compose logs nginx | Select-String HSTS` → `HSTS: off`. On the real
+server it is switched on in `.env` with `JIGGLY_HSTS_SECONDS` (first `300`, later `31536000`); then
+`curl.exe -s -D - -o NUL https://<domain>/` shows `Strict-Transport-Security: max-age=...`.
 
 A new certificate: `docker compose rm -sf nginx`, `docker volume rm das_project_certs`, `docker compose up -d`.
 

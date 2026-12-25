@@ -1,4 +1,5 @@
-# Builds our Docker image and looks for known vulnerabilities in it: the Linux packages, Java and our libraries.
+# Builds our Docker images (app and nginx) and looks for known vulnerabilities in them: the Linux packages, Java,
+# nginx and our libraries.
 name: Docker image scan
 
 on:
@@ -32,4 +33,19 @@ jobs:
           format: table
           exit-code: '1'                # findings make the check red
           ignore-unfixed: true          # only what already has a fix
+          severity: CRITICAL,HIGH
+
+      # "!cancelled()": also runs when the app's image has findings, so one run shows everything
+      - name: Build the nginx image
+        if: ${{ !cancelled() }}
+        run: docker build -f nginx/Dockerfile -t jiggly-nginx:ci .
+
+      - name: Scan the nginx image with Trivy
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: jiggly-nginx:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
           severity: CRITICAL,HIGH
