@@ -61,7 +61,9 @@ server:
       cookie:
         http-only: true
         same-site: strict
-        secure: false   # temporary for local http, set to true at the end
+        # true: the browser sends the session and CSRF cookies only over HTTPS. Set in compose.yaml (behind nginx);
+        # false only for local "java -jar" runs, which use plain http on this computer
+        secure: ${JIGGLY_SECURE_COOKIES:false}
 
 jiggly:
   encryption-key: ${JIGGLY_ENCRYPTION_KEY}

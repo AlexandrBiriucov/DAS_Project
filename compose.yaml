@@ -42,6 +42,8 @@ services:
       JIGGLY_DB_URL: jdbc:postgresql://postgres:5432/jiggly
       # encrypted uploads go to the named volume below, so they survive container rebuilds
       JIGGLY_STORAGE_DIR: /data/uploads
+      # behind nginx everything is HTTPS, so cookies may never travel unencrypted
+      JIGGLY_SECURE_COOKIES: "true"
     volumes:
       - uploads:/data/uploads
     depends_on:
@@ -50,7 +52,7 @@ services:
     # no "ports": the app can't be reached from outside, only by nginx inside Docker
     networks: [web, database]
 
-  # HTTPS: the only way in, https://localhost
+  # HTTPS: the only way in, https://localhost (port 80 only redirects there)
   nginx:
     container_name: "jiggly-nginx"
     build:
@@ -61,6 +63,7 @@ services:
     depends_on:
       - jiggly-pocket
     ports:
+      - "80:8080"
       - "443:8443"
     networks: [web]   # nginx can't reach the database
 

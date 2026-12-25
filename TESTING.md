@@ -183,7 +183,7 @@ java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar --spring.web.resou
 
 ```powershell
 docker compose up --build -d
-docker compose ps                 # jiggly-postgres "(healthy)", jiggly-pocket "Up" (8080/tcp, not published), jiggly-nginx 0.0.0.0:443->8443/tcp
+docker compose ps                 # jiggly-postgres "(healthy)", jiggly-pocket "Up" (8080/tcp, not published), jiggly-nginx 0.0.0.0:80->8080/tcp, 0.0.0.0:443->8443/tcp
 docker compose logs jiggly-pocket | Select-String "Flyway|Schema|Started"
 docker volume ls                  # das_project_postgres-data, das_project_uploads, das_project_certs
 ```
@@ -198,10 +198,20 @@ is made at the first start and valid for a year. While the app starts (about 20 
 ```powershell
 curl.exe -k -i https://localhost/                                     # 200; -k: accept our own certificate
 curl.exe https://localhost/                                           # refused: nobody has confirmed the certificate
-curl.exe -k https://localhost/                                       # can't connect: the app isn't reachable directly
+curl.exe http://localhost:8081/                                       # can't connect: the app isn't reachable directly
+curl.exe -i http://localhost/                                         # 301, Location: https://localhost/ (H.2)
 docker compose logs nginx | Select-String certificate                 # "new self-signed one made", later "using the existing one"
 docker compose exec nginx id                                          # uid=101(nginx): not root
 docker compose exec nginx ls -l /certs                                # the private key: -rw------- nginx
+```
+In the browser (H.2): `http://localhost` leads to `https://localhost`. Log in, F12 → **Application** → Cookies:
+`JSESSIONID` and `XSRF-TOKEN` have a tick at **Secure** (the browser never sends them over plain http). In mode A (port 8080)
+there is no tick, on purpose: plain http on this computer. The cookie `theme` has none either (only the colors). Old TLS
+versions are refused:
+
+```powershell
+docker compose exec nginx sh -c "echo | openssl s_client -connect 127.0.0.1:8443 -tls1_1 -cipher ALL:@SECLEVEL=0 2>&1 | grep alert"   # protocol version
+docker compose exec nginx sh -c "echo | openssl s_client -connect 127.0.0.1:8443 -tls1_3 2>&1 | grep New"                              # TLSv1.3
 ```
 A new certificate: `docker compose rm -sf nginx`, `docker volume rm das_project_certs`, `docker compose up -d`.
 
@@ -763,8 +773,8 @@ uses **8090**: ZAP → Tools → Options → Network → Local Servers/Proxies �
    "Threat model notes" in CLAUDE.md (found / fixed / proof), like T14.
 
 Expected: no High or Medium alerts about XSS or injection. Low/informational alerts that are known and accepted:
-plain HTTP (until Phase 6); `XSRF-TOKEN` cookie without `HttpOnly` (on purpose: JS must read it, it's the CSRF
-design); cookies without `Secure` (HTTP until Phase 6).
+plain HTTP and cookies without `Secure` (only mode A, for development); `XSRF-TOKEN` cookie without `HttpOnly` (on purpose: JS must read it, it's the CSRF
+design).
 
 ## Troubleshooting
 
@@ -774,7 +784,8 @@ design); cookies without `Secure` (HTTP until Phase 6).
 | `docker compose ...` says `set JIGGLY_ENCRYPTION_KEY in .env` (or another variable) | `.env` is missing that value, or you're not in `C:\DAS_Project`. See section 1. |
 | Mode A: `Connection to localhost:5432 refused` | Postgres isn't running: `docker compose up -d postgres`. |
 | `password authentication failed for user "jiggly"` | `POSTGRES_PASSWORD` in `.env` differs from the one the volume was created with. Put the old one back, or (deletes all data!) `docker compose down -v` and start again. |
-| `Port 8080 was already in use` / port 443 busy | Another app (or a second copy of Jiggly) is running. Stop it, or stop the other mode. |
+| `Port 8080 was already in use` / port 80 or 443 busy | Another app (or a second copy of Jiggly) is running. Stop it, or stop the other mode. |
+| Mode A: login gives `403 Forbidden` right after using mode B in the same browser | Cookies ignore the port, so both modes share them. Delete the cookies of `localhost` (F12 → Application), or open `http://127.0.0.1:8080`. |
 | `502 Bad Gateway` on `https://localhost` | The app is still starting (about 20 seconds) or has stopped: `docker compose logs jiggly-pocket`. |
 | Every POST gives `403 Forbidden` | The CSRF header is empty: run `Get-Xsrf alice-cookies.txt`; if it prints nothing, get a token first (`/auth/csrf`) or paste the `Get-Xsrf` function into this window. |
 | Download gives 404 for your own file | Uploaded in the other mode (separate upload folders, section 9), or wrong id (use the document id from the upload response). |

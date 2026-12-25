@@ -14,4 +14,4 @@ COPY nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=755 nginx/40-certificate.sh /docker-entrypoint.d/
 
 USER nginx
-EXPOSE 8443
+EXPOSE 8080 8443

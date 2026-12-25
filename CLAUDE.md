@@ -46,7 +46,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 
 ## Security rules already in place — do not weaken
 - Passwords: BCrypt only. Changing it needs the current one and ends all other logins, also a copied cookie of the current one. Never log passwords, file contents or keys.
-- Session regenerated on login (session fixation); cookie HttpOnly + SameSite=Strict.
+- Session regenerated on login (session fixation); cookie HttpOnly + SameSite=Strict, behind nginx also `Secure` (the CSRF cookie too).
 - Login attempts are limited per email + sender, per sender and per email (`LoginThrottle`): count first (one atomic statement), then check the password. The sender is `getRemoteAddr()`, never a header like `X-Forwarded-For` (anybody can fake it). Emails and IP addresses are stored only as HMAC (`KeyedHash`) and deleted after a day; neither is ever logged. The answers and the time needed don't tell whether an account exists.
 - Audit log (`audit_events`): only user ids, fixed names and times, never an email (also not the typed one of a failed login), IP address or file name. The app has no way to change an event. **Every new security-relevant action gets an `AuditEventType`** (add, never rename: the names are stored).
 - Sessions are stored in Postgres (`spring_session*`). The cookie is `id.signature` (HMAC-SHA256, key derived from `JIGGLY_ENCRYPTION_KEY`, constant-time check), so the ids in the table are worthless without the key. Session data is Java-serialized: only the classes in `SessionConfig.ALLOWED_CLASSES` are ever read back; unreadable data counts as "not logged in", never a 500. A login ends after 30 minutes without a request and after 12 hours in any case.
@@ -65,7 +65,7 @@ Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HT
 - Schema: Flyway owns it (`ddl-auto: validate`, Hibernate never changes tables). Never edit a migration that has been applied; add `V2__...`, `V3__...` instead. Constraints (unique email, FK `documents.user_id → users.id` on delete cascade) are the safety net behind the Java checks.
 - No personal data in logs: SQL logging off (`org.hibernate.SQL`, bound parameters), Postgres error details off (`logServerErrorDetail: false`), log ids only. Values from the request (method, path) go into the log only through `GlobalExceptionHandler.oneLine` (no line breaks, no log injection).
 - Postgres published only on loopback (`127.0.0.1:5432`): local `java -jar` can connect, other machines can't. The app container reaches it by service name `postgres`.
-- Containers get only the variables they need, listed one by one in `compose.yaml` (no `env_file`): the app gets `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `JIGGLY_DB_URL`, `JIGGLY_STORAGE_DIR`, and optionally `JIGGLY_ADMIN_EMAIL`, `JIGGLY_ADMIN_PASSWORD`; Postgres never gets the encryption key.
+- Containers get only the variables they need, listed one by one in `compose.yaml` (no `env_file`): the app gets `JIGGLY_ENCRYPTION_KEY`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `JIGGLY_DB_URL`, `JIGGLY_STORAGE_DIR`, `JIGGLY_SECURE_COOKIES`, and optionally `JIGGLY_ADMIN_EMAIL`, `JIGGLY_ADMIN_PASSWORD`; Postgres never gets the encryption key.
 - The app container runs as the non-root user `spring`; the uploads volume (`/data/uploads`) is owned by `spring` with mode 700.
 - 2FA (TOTP, RFC 6238), optional per user; users without 2FA log in exactly as before:
   - Codes: SHA-1, 6 digits, 30-second steps, ±1 step of drift, constant-time comparison, only the time from the `Clock` bean. Input: exactly 6 ASCII digits (`@Pattern [0-9]{6}`), anything else → 400.
@@ -105,7 +105,7 @@ Every feature, when it's done, includes: tests (incl. the security checks), Post
 4. Login protection: rate limiting + audit log ("Recent activity") — backend DONE (moved forward, needs no design), pages open, see "Phase Login protection"
 5. Preview (5.13) and own folders (one level only, no folders in folders; a file is in one folder or none; the server checks that file AND folder belong to the user)
 6. Sharing
-7. HTTPS + deployment + CD
+7. HTTPS + deployment + CD. Decided 2026-12-25: after HTTPS, first merge the teammate's new frontend (branch `feature/themes`, based on an old `main`; screens without a backend use sample data from `js/demo.js`), connect it to the finished backends and hide the rest, then deploy, then the missing features one by one
 8. If time allows: OAuth, trash bin (restore for 30 days), storage limit with a bar, delete account
 If time gets short: 1, 2, 4 and 7 are the minimum.
 
@@ -175,9 +175,9 @@ Steps:
 - L.4 — DONE (mostly written by the user): `GET /auth/activity` (`ActivityController` → `AuditLog.activityOf`), pages of 20, newest first, user id only from the session. Says that an admin did something (`byAdmin`), never which one. Don't put `@Validated` on a controller class: `@Min`/`@Max` on parameters work without it, with it a bad value gives a 500. Tests: "recent activity" in `SessionListTests`.
 - L.5 — DONE: `GET /admin/events` (`AdminService` → `AuditLog.securityEvents`), pages of 20. Data minimisation: admins see only `AuditLog.SHOWN_TO_ADMINS` (failed or refused attempts, admin actions), never when somebody normally logs in or out; a new `AuditEventType` stays hidden until it is added there. `/admin/stats` has `failedLogins` (last 24 hours). Tests: "L.5" in `RoleAccessTests`.
 
-## Phase HTTPS — H.1 DONE, next H.2, branch `feature/https`
+## Phase HTTPS — H.1, H.2 DONE, next H.3, branch `feature/https`
 - H.1 — DONE: `nginx/` (`Dockerfile`, `nginx.conf`, `40-certificate.sh`), not root, HTTPS on port 443, the app has no published port. nginx is only in the network `web`, Postgres only in `database`. The self-signed certificate is made at the first start in the volume `certs` (never in git or the image). nginx must never write uploads or downloads to its disk (`proxy_request_buffering off`, `proxy_max_temp_file_size 0`) and logs no IP addresses or URLs (access log off, error log only `crit`). `client_max_body_size` must stay equal to the app's multipart limit. Shell scripts need LF (`.gitattributes`).
-- H.2 — HTTP → HTTPS redirect, `Secure` cookies in Docker (mode A stays plain HTTP), only TLS 1.2 and 1.3.
+- H.2 — DONE: port 80 only redirects (301) to HTTPS; only TLS 1.2 (ciphers with forward secrecy) and 1.3; `JIGGLY_SECURE_COOKIES` (`true` in `compose.yaml`, default `false` for mode A) makes both cookies `Secure`. The CSRF cookie needs it set explicitly in `SecurityConfig`, because the app sees only plain HTTP from nginx. A new cookie must follow the same setting. Tests: `SecureCookieTests`. **On the real server check that the cookies are `Secure`.**
 - H.3 — real client address from nginx, only trusted from nginx (login limits).
 - H.4 — HSTS (prepared, switched on only on the real server), nginx image in Trivy and Dependabot, docs, threat model.
 
