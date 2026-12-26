@@ -670,27 +670,18 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "update spring_session 
 ```
 For the 30 minutes: the same with `last_access_time = last_access_time - 31*60*1000`.
 
-Where am I logged in: log in as the same user in two browsers, then in one of them (F12 → Console):
-
-```js
-console.table(await (await fetch('/auth/sessions')).json(), ['browser', 'system', 'lastActiveAt', 'current'])
-const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
-(await fetch('/auth/sessions/others', {method: 'DELETE', headers: {'X-XSRF-TOKEN': token}})).status   // 204
-```
-Reload the other browser → login page. One login only: `DELETE /auth/sessions/<id from the list>`.
+Where am I logged in: log in as the same user in two browsers (or devices), then in one of them open **Settings** →
+"Where you're logged in". **Log out** next to the other one, then reload the other browser → login page. "Log out all
+others" ends all of them at once. The server only guesses browser and system; there is no IP address on purpose.
 
 Turning 2FA on or off (Settings) does the same automatically: logged in with two browsers, turn on 2FA in one → the other
 one is logged out and needs a code from now on.
 
-Change the password (no page yet, F12 → Console; type your own passwords, they are only sent to our server):
+Change the password: **Settings** → "Change password". Wrong current password → "Current password is wrong", the same
+password again → "The new password must be different", 5 wrong ones → "Too many attempts" (admins need 16 characters).
+Other browsers of this user are logged out, the old password doesn't work any more. With 2FA on, the window also asks for a
+code; a wrong or already used one → "Current password or code is wrong" (it doesn't say which).
 
-```js
-const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
-(await fetch('/auth/password', {method: 'POST', headers: {'X-XSRF-TOKEN': token, 'Content-Type': 'application/json'},
-  body: JSON.stringify({currentPassword: 'OLD', newPassword: 'NEW'})})).status   // 204
-```
-Wrong current password → 401, too short → 400 (admins need 16 characters). Other browsers of this user are logged out,
-the old password doesn't work any more.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).

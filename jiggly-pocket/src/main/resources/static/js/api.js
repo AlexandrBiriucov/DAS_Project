@@ -176,6 +176,15 @@ export const api = {
     disableTwoFactor: (password, code) =>
         request("POST", "/auth/2fa/disable", { json: { password, code }, redirectOn401: false }),
 
+    /** 204; all other logins are ended. `code` only with 2FA on. 401 (wrong password or code) is shown by the page. */
+    changePassword: (currentPassword, newPassword, code) =>
+        request("POST", "/auth/password", { json: { currentPassword, newPassword, code }, redirectOn401: false }),
+
+    /** [{id, browser, system, loggedInAt, lastActiveAt, current}], this login first. The id is not the session id. */
+    listSessions: () => request("GET", "/auth/sessions"),
+    endSession: (id) => request("DELETE", `/auth/sessions/${encodeURIComponent(id)}`),
+    endOtherSessions: () => request("DELETE", "/auth/sessions/others"),
+
     /** [{id, title, description, createdAt}], newest first. */
     listFiles: () => request("GET", "/files"),
 

@@ -99,6 +99,17 @@ export function progressBar(value, max, label) {
     return el("progress", { class: "progress", attrs: { value, max, "aria-label": label } });
 }
 
+let passwordFields = 0;
+
+/** A password input with "Show"; call setupPasswordToggles(form) (password-toggle.js) when it's on the page. */
+export function passwordField(label, attrs) {
+    const id = `password-field-${++passwordFields}`;
+    return el("div", { class: "field" }, el("label", { class: "field__label", text: label, attrs: { for: id } }),
+        el("div", { class: "password" },
+            el("input", { attrs: { id, type: "password", required: true, maxlength: 128, ...attrs } }),
+            el("button", { class: "password__toggle", text: "Show", attrs: { type: "button", "aria-controls": id, hidden: true } })));
+}
+
 export function field(label, attrs) {
     return el("label", { class: "field" }, el("span", { class: "field__label", text: label }), el("input", { attrs }));
 }

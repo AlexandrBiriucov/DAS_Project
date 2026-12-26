@@ -735,12 +735,81 @@ class TwoFactorApiTests {
         var intruder = newClient();   // knows the old password
         assertThat(body(post(intruder, "/auth/login", credentials(email)))).contains("twoFactorRequired");
 
-        assertThat(post(laptop, "/auth/password", "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"a-new-password\"}")
+        assertThat(post(laptop, "/auth/password", passwordJson(PASSWORD, "a-new-password", TotpTestCodes.nextCode(secret)))
                 .statusCode()).isEqualTo(204);
 
-        var response = post(intruder, "/auth/2fa/verify", codeJson(TotpTestCodes.nextCode(secret)));
+        clock.advance(Duration.ofMinutes(1));   // the next code, the one above is used up
+        var response = post(intruder, "/auth/2fa/verify", codeJson(TotpTestCodes.codeAt(secret, clock.instant())));
         assertThat(response.statusCode()).isEqualTo(401);
         assertThat(body(response)).isEqualTo("{\"error\":\"Log in first\"}");
+    }
+
+    // ---------- change password with 2FA on (F.2b) ----------
+
+    private static String passwordJson(String current, String next, String code) {
+        return "{\"currentPassword\":\"" + current + "\",\"newPassword\":\"" + next + "\""
+                + (code == null ? "" : ",\"code\":\"" + code + "\"") + "}";
+    }
+
+    @Test
+    void with2faThePasswordAloneCanNotChangeThePassword() throws Exception {
+        var email = uniqueEmail();
+        var client = loggedInClient(email);
+        var secret = enable2fa(client);
+        var goodCode = TotpTestCodes.nextCode(secret);
+        record Case(String json, int status, String error) {}
+
+        for (var c : List.of(
+                new Case(passwordJson(PASSWORD, "a-new-password", null), 400, "Code is required"),
+                new Case(passwordJson(PASSWORD, "a-new-password", "12ab56"), 400, "Code must be exactly 6 digits"),
+                new Case(passwordJson(PASSWORD, PASSWORD, goodCode), 400, "The new password must be different"),
+                new Case(passwordJson(PASSWORD, "a-new-password", TotpTestCodes.wrongCode(secret)), 401, "Current password or code is wrong"),
+                new Case(passwordJson(PASSWORD, "a-new-password", TotpTestCodes.currentCode(secret)), 401, "Current password or code is wrong"),   // used at confirm
+                new Case(passwordJson("wrong-password", "a-new-password", goodCode), 401, "Current password or code is wrong"))) {
+            var response = post(client, "/auth/password", c.json());
+            assertThat(response.statusCode()).as(c.json()).isEqualTo(c.status());
+            assertThat(body(response)).isEqualTo("{\"error\":\"" + c.error() + "\"}");
+        }
+        assertThat(body(post(newClient(), "/auth/login", credentials(email)))).contains("twoFactorRequired");   // still the old one
+
+        // none of the refused tries has used up the good code
+        assertThat(post(client, "/auth/password", passwordJson(PASSWORD, "a-new-password", goodCode)).statusCode()).isEqualTo(204);
+        assertThat(post(newClient(), "/auth/login", credentials(email)).statusCode()).isEqualTo(401);
+        assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
+        assertThat(auditOf(email)).endsWith("PASSWORD_CHANGE_FAILED", "PASSWORD_CHANGE_FAILED", "PASSWORD_CHANGE_FAILED", "PASSWORD_CHANGED", "LOGIN_FAILED");
+    }
+
+    @Test
+    void without2faACodeIsNotNeededAndNotLookedAt() throws Exception {
+        assertThat(post(loggedInClient(uniqueEmail()), "/auth/password", passwordJson(PASSWORD, "a-new-password", null)).statusCode()).isEqualTo(204);
+        assertThat(post(loggedInClient(uniqueEmail()), "/auth/password", passwordJson(PASSWORD, "a-new-password", "123456")).statusCode()).isEqualTo(204);
+    }
+
+    /** Somebody with an open session who knows the password must not get endless guesses by resetting the counters. */
+    @Test
+    void loggingInAgainGivesNoNewCodeGuesses() throws Exception {
+        for (var path : List.of("/auth/password", "/auth/2fa/disable")) {
+            var email = uniqueEmail();
+            var client = loggedInClient(email);
+            var secret = enable2fa(client);
+            java.util.function.Function<String, String> request = code ->
+                    path.equals("/auth/password") ? passwordJson(PASSWORD, "a-new-password", code) : disableJson(PASSWORD, code);
+
+            for (int round = 0; round < 2; round++) {
+                for (int i = 0; i < 5; i++) {
+                    assertThat(post(client, path, request.apply(TotpTestCodes.wrongCode(secret))).statusCode()).as(path).isEqualTo(401);
+                }
+                // a refused new password resets nothing, a correct login resets the password counters
+                assertThat(post(client, "/auth/password", passwordJson(PASSWORD, PASSWORD, "123456")).statusCode()).isEqualTo(400);
+                assertThat(post(client, path, request.apply(TotpTestCodes.nextCode(secret))).statusCode()).as(path).isEqualTo(429);
+                clock.advance(Duration.ofSeconds(61));
+                assertThat(post(newClient(), "/auth/login", credentials(email)).statusCode()).isEqualTo(200);
+                clock.reset();
+            }
+
+            assertThat(post(client, path, request.apply(TotpTestCodes.nextCode(secret))).statusCode()).as(path).isEqualTo(429);
+            assertThat(json(get(client, "/auth/me")).get("twoFactorEnabled").asBoolean()).isTrue();
+        }
     }
 
     // ---------- guessing over several rounds (L.2) ----------

@@ -45,11 +45,6 @@ const events = [
     { kind: "logins", icon: "alert", text: "Wrong password, login refused (Firefox, Linux)", at: ago(DAY + 60), bad: true },
     { kind: "files", icon: "trash", text: "You deleted blurry-photo.jpg", at: ago(4 * DAY) },
 ];
-const sessions = [
-    { id: "d1", device: "Chrome, Windows", place: "192.0.2.10", lastActive: ago(0), current: true },
-    { id: "d2", device: "Safari, iPhone", place: "192.0.2.44", lastActive: ago(3 * 60), current: false },
-    { id: "d3", device: "Firefox, Linux", place: "198.51.100.7", lastActive: ago(2 * DAY), current: false },
-];
 
 // ---------- admin ----------
 
@@ -127,12 +122,6 @@ export const demo = {
 
     listEvents: () => answer(events),
     storage: () => answer({ usedMb: 120, limitMb: 500 }),
-    listSessions: () => answer(sessions),
-    endSession: (id) => removeFrom(sessions, id),
-    endOtherSessions: () => {
-        sessions.splice(0, sessions.length, ...sessions.filter((session) => session.current));
-        return answer(null);
-    },
 
     // same names and results as the real admin requests in js/api.js; used only to show the page to non-admins
     adminStats: () => answer({

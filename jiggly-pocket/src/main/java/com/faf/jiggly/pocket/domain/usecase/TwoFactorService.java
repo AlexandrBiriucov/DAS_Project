@@ -100,15 +100,31 @@ public class TwoFactorService {
         if (!user.twoFactor().enabled()) {
             throw new NotEnabledException();
         }
-        var passwordOk = userService.passwordMatches(user, rawPassword);
-        // the code is only "spent" (replay protection) when the password was right too
-        if (!passwordOk || !checkCodeOnce(user, code)) {
+        if (!passwordAndCodeMatch(user, rawPassword, code)) {
             LOG.info("2FA disable refused for user {}", userId.asString());
             throw new WrongPasswordOrCodeException();
         }
         userRepository.updateTwoFactor(userId, new TwoFactor(Optional.empty(), false, Optional.empty(),
                 currentLastStep(userId)));
         LOG.info("2FA disabled for user {}", userId.asString());
+    }
+
+    public boolean isEnabled(UserId userId) {
+        return load(userId).twoFactor().enabled();
+    }
+
+    /**
+     * For important changes by a logged-in user with 2FA: the password AND a code that wasn't used before. Doesn't say
+     * which one was wrong. False if 2FA is off (turned off meanwhile).
+     */
+    public boolean passwordAndCodeMatch(UserId userId, String rawPassword, String code) {
+        var user = load(userId);
+        return user.twoFactor().enabled() && passwordAndCodeMatch(user, rawPassword, code);
+    }
+
+    /** The code is only "spent" (replay protection) when the password was right too. */
+    private boolean passwordAndCodeMatch(User user, String rawPassword, String code) {
+        return userService.passwordMatches(user, rawPassword) && checkCodeOnce(user, code);
     }
 
     /**

@@ -45,7 +45,7 @@ change should keep (or add) the tests that prove it.
 Tests (`jiggly-pocket/src/test/java/com/faf/jiggly/pocket/`): `ApiFlowTests` (HTTP end to end), `DatabaseSchemaTests` (Flyway schema and constraints), `adapter/out/persistence/*Tests` (adapters on real Postgres, converter), `domain/usecase/DocumentServiceTests`, `domain/usecase/TotpServiceTests` (RFC 6238 and RFC 4648 vectors, fixed Clock), `TwoFactorApiTests` (2FA endpoints over HTTP; test helper `domain/usecase/TotpTestCodes` plays the authenticator app), shared `TestcontainersConfiguration`.
 
 ## Security rules already in place — do not weaken
-- Passwords: BCrypt only. Changing it needs the current one and ends all other logins, also a copied cookie of the current one. Never log passwords, file contents or keys.
+- Passwords: BCrypt only. Changing it needs the current one, with 2FA on also a new code (**every important change must: password alone is never enough for a user with 2FA**), and ends all other logins, also a copied cookie of the current one. Never log passwords, file contents or keys.
 - Session regenerated on login (session fixation); cookie HttpOnly + SameSite=Strict, behind nginx also `Secure` (the CSRF cookie too).
 - Login attempts are limited per email + sender, per sender and per email (`LoginThrottle`): count first (one atomic statement), then check the password. The sender is `getRemoteAddr()`, never a header read in the code (anybody can fake it); behind nginx Tomcat fills it from `X-Real-IP` (H.3). Emails and IP addresses are stored only as HMAC (`KeyedHash`) and deleted after a day; neither is ever logged. The answers and the time needed don't tell whether an account exists.
 - Audit log (`audit_events`): only user ids, fixed names and times, never an email (also not the typed one of a failed login), IP address or file name. The app has no way to change an event. **Every new security-relevant action gets an `AuditEventType`** (add, never rename: the names are stored).
@@ -153,7 +153,7 @@ Steps:
 - R.6 — admin page.
 - R.7 — Postman folder for the admin (login, stats, list, lock; the 403 demo as Alice exists already), `TESTING.md`, API contract, threat model note.
 
-## Phase Sessions — S.1–S.4 and S.6 DONE (backend complete), merged into `main`; S.5 waits for the design
+## Phase Sessions — DONE
 Decided with the user (2026-12-24): 30 minutes without activity, 12 hours at most; no IP addresses in the list (personal data), only browser, system and time; no limit on the number of logins.
 
 Steps:
@@ -162,7 +162,7 @@ Steps:
 - S.2 — DONE: 30 minutes without a request (`server.servlet.session.timeout`), 12 hours in any case (`jiggly.session-max-age`, checked in `CurrentRoleFilter` against the session's creation time; every login starts a new session, so that is the time of the login). Too old → session ended, 401. Tests: "time limits" in `SessionStorageTests` (they move the stored times back).
 - S.3 — DONE: `SessionController` (`/auth/sessions`) + `UserSessions` (Spring Session's `findByPrincipalName`, so always only the user's own sessions). The id in the list is the SHA-256 of the session id, never the session id itself. `Device` guesses browser and system from the User-Agent at login (fixed names only, never the header; display only, never for security). Tests: `SessionListTests`, `DeviceTests`.
 - S.4 — DONE: turning 2FA on or off ends all other logins of the user (`UserSessions.endOthers`, only after success), locking an account ends all its logins right away (`endAll`; `CurrentRoleFilter` stays as the second layer). S.6 must call `endOthers` too. Tests: "other logins" in `TwoFactorApiTests`, `loginThatWasNotUsedDuringTheLockIsEndedToo`.
-- S.5 — two cards in Settings (after the design is decided): "Where you're logged in" and "Change password".
+- S.5 — DONE as F.2 (see "Phase Connect frontend").
 - S.6 — DONE: `POST /auth/password` (`PasswordController`, `UserService.changePassword`). Needs the current password; same rules as registration, admins at least 16 characters, must differ from the old one. The hash has its own atomic UPDATE (only if it is still the one that was checked) and is `updatable = false`, so a 2FA change saved from an old copy can't bring back the old password. Afterwards: other logins ended, pending 2FA logins cancelled. New for S.3/S.4 too: `UserSessions.endOthers` gives the current session a new id, so a copied cookie of this very session is worthless as well. Tests: "change password" in `SessionListTests`.
 
 ## Phase Login protection — L.1–L.5 DONE (backend complete), next: pull request of `feature/login-protection`
@@ -256,17 +256,20 @@ Small frontend improvements that need no backend change, so they can't conflict 
 - UX.6 — written (not committed), same branch: all planned screens, so the whole site can be seen before the backend is finished. No backend change.
   - **Sample data**: everything without a backend comes from `js/demo.js` (in memory, gone after a reload, never sent to the server) and carries `sampleBadge()` on screen. To connect a feature: add the request to `js/api.js` with the same name and result, use `api` instead of `demo` in the page, remove the badge, delete it from `demo.js`. Never show sample data without the badge.
   - Real: preview, several uploads, choosing several types, selecting and deleting several files, own confirm window, Users page (`js/pages/admin-views.js`; real for ADMIN, needs the roles from `main`; everyone else sees it only with sample data).
-  - Sample: folders, stars, rename, sharing, Shared, Favourites, Recent, Trash, storage, sessions, change password, delete account, security log, start page, shared link page.
+  - Sample: folders, stars, rename, sharing, Shared, Favourites, Recent, Trash, storage, delete account, security log, start page, shared link page.
   - The new screens live inside the existing pages, chosen by the part after `#` (`js/router.js`), so `SecurityConfig` stays as it is: `/files.html#home|shared|favourites|recent|trash|screens`, `/settings.html#users|security-log`, `/#start`, `/#link`. A new screen = one entry in `userViews()` (`js/pages/views.js`) + one line in `sidebar.js`.
   - Building blocks: `js/components/ui.js` (buttons, cards, rows, tabs, chips), `dialog.js`, `menu.js`, `toast.js`; styles in `css/views.css`.
   - "All screens" (`#screens`) lists every screen and whether it works; remove it and its menu line before the final version.
 
-## Phase Connect frontend — F.1 DONE, next F.2, branch `feature/connect-frontend` (from `feature/themes` + `main`)
+## Phase Connect frontend — F.1, F.2 DONE, next F.3, branch `feature/connect-frontend` (from `feature/themes` + `main`)
 The teammate's new pages (Phase UX above) get the real data of the finished backends. How to connect a feature: see UX.6.
 - F.1 — DONE: merged without conflicts, all tests pass, every new JS file read, tried in the browser (HTML as file name, description and file content shown as text, no CSP violation, nothing in the browser storage, 2FA setup, admin's Users page with lock). One bug fixed: deleting several files waited for each row's animation, so in a hidden tab only the first one was deleted. **Nothing important may wait for an animation** (`slideOut` has a time limit now).
-- F.2 — Settings: "Where you're logged in" (`/auth/sessions`; no IP address, the design shows one) and "Change password" (`/auth/password`, `redirectOn401: false`).
+- F.2 — DONE (this is S.5 too): `js/components/sessions-card.js` ("Where you're logged in", no IP address) and `password-card.js` ("Change password"); one file per card. Everything that ends other logins (password, 2FA on/off) must call the card's `reload()`: the ids are new afterwards. `passwordField()` in `ui.js` builds a password input with "Show". Tried in the browser with three other logins.
+- F.2b — DONE: with 2FA on, changing the password needs a code too (`PasswordController`, `TwoFactorService.passwordAndCodeMatch`). The rules for the new password are checked first, before anything is counted: a refused new password uses up no code and resets no counter. Tests: "change password with 2FA on" in `TwoFactorApiTests`. See T22.
 - F.3 — "Recent" (`/auth/activity`; only account events, uploads and deletions aren't recorded) and the admin's "Security log" (`/admin/events`), `failedLogins` in the statistics; admins land on Users after the login (`files.js` still sends them to Settings).
 - F.4 — hide every sample screen, card and button with one switch (also "All screens", and Users/Security log for normal users, `/#link` with its password field), so each comes back when its backend is ready.
+
+**After F.4, the features without a backend** (agreed 2026-12-26), one at a time, each with its own branch and pull request, always in this order: migration → repository, service, controller → tests (above all "Bob can't touch Alice's file") → page (`api` instead of `demo`, badge gone): 1. rename + favourites (the user may want to write it), 2. folders, 3. trash bin, 4. storage limit, 5. delete account, 6. sharing with users, 7. sharing by link. Deploying is possible at any time after F.4.
 
 ## Phase 2FA (two-factor authentication, TOTP) — DONE, branch `feature/2fa`
 Optional per user; users who never enable 2FA keep working exactly as before (all pre-2FA tests unchanged). The rules are in "Security rules" above, the endpoints in "API contract for the frontend" below.
@@ -300,7 +303,7 @@ Logins ("Where you're logged in", every logged-in user, also admins):
 - `DELETE /auth/sessions/others` → 204, ends all logins except this one.
 - `GET /auth/activity?page=0` ("Recent activity", every logged-in user) → 200 `{"events":[{"type","browser","system","byAdmin","createdAt"}],"page","total","totalPages"}`, newest first, 20 per page, empty list after the last page, kept for 90 days; 400 for a negative, too large or non-numeric page. `type` is a name from `AuditEventType` (e.g. `LOGIN_FAILED`): the page turns it into a sentence and shows an unknown name as it is.
 - `POST /auth/password`, `/auth/2fa/disable` and `/auth/2fa/verify` can also answer 429 like the login: show the text.
-- `POST /auth/password` `{"currentPassword","newPassword"}` → 204 (all other logins ended); 401 `{"error":"Current password is wrong"}` (don't send the user to the login page: `redirectOn401: false`); 400 with a text (8–128 characters, 72 bytes, admins 16, must be different).
+- `POST /auth/password` `{"currentPassword","newPassword","code"}` (`code` only if 2FA is on, otherwise not looked at) → 204 (all other logins ended); 401 `{"error":"Current password is wrong"}`, with 2FA `{"error":"Current password or code is wrong"}`; 400 `{"error":"Code is required"}` (don't send the user to the login page: `redirectOn401: false`); 400 with a text (8–128 characters, 72 bytes, admins 16, must be different).
 - After `POST /auth/password`, `DELETE /auth/sessions/others` and turning 2FA on or off, the session cookie changes: load `/auth/sessions` again, the ids are new.
 
 2FA settings (logged in):
@@ -332,7 +335,6 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 - The email check is loose: the standard `@Email` accepts odd values, e.g. `bob@test.com'`, `bob@test.com0w45pz4p`, `zj{@3079*7459}zj` (registered by the ZAP active scan). Harmless today (parameterized queries store them as plain data, JSON responses, the frontend must use `textContent`), but to do in Phase 7: a stricter rule (e.g. a `@Pattern` allowlist for the local part and a real domain with a dot and a letters-only TLD), with tests for these ZAP values; existing odd accounts stay in the database and can still log in.
 - The app's database user could change or delete audit events (it owns the tables). A separate low-privilege user, or a copy outside the server, would prevent that.
 - With Docker Desktop (Windows) different visitors can look like one sender, because it hides their addresses; expected to be fine on a Linux server.
-- With IPv6 one attacker usually has a huge number of addresses, so the limits per sender don't stop them (the limit per email does). Before offering IPv6 on the server: count the /64 network instead of the address.
 - Attackers with many computers can slow down the login of one account for everybody (after 200 attempts one per minute); the price for limiting them at all.
 - Until the first admin has turned on 2FA, the admin password alone is enough: whoever has it could set up 2FA with their own phone. So turn it on right after the first login; there are no recovery codes, a lost phone means resetting 2FA in the database.
 - Somebody who knows the password still gets about 100 guesses of 2FA codes a day per sender, about 220 with many senders (3 of 1,000,000 codes are valid at a time: under 0.1 % a day). The user will see it in "Recent activity" (L.4).
@@ -383,6 +385,11 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
   - Defenses: TLS 1.2/1.3 only, with forward secrecy; port 80 only redirects; cookies `Secure`; the app has no published port; HSTS on the real server (without it, the very first request over http could still be intercepted).
   - New risks and answers: the private key (volume `certs`, readable only by nginx, never in git); faked addresses behind a proxy (`X-Real-IP` always overwritten, H.3); nginx as a new target (not root, no way to the database, scanned by Trivy, updated by Dependabot).
   - Proof: `SecureCookieTests`, `BehindNginxTests`, checks by hand in TESTING.md section 3B.
+
+- T22 — endless guessing of 2FA codes when turning 2FA off — FOUND while adding the code to the password change (F.2b), FIXED.
+  - Found: `/auth/2fa/disable` counted only with the password counters, and a normal login resets those. Somebody with an open session of the user AND the password could guess 5 codes, log in again (password step), guess 5 more, and so on, until 2FA was off.
+  - Fixed: `disable` and the password change also use `LoginThrottle.tryCode` (10 wrong codes per user + sender over all rounds), which only a correct code resets. **Every place that checks a code needs `tryCode`.**
+  - Proof: `TwoFactorApiTests.loggingInAgainGivesNoNewCodeGuesses` (fails for each of the two places without the fix).
 
 - ZAP false positive — "SQL injection" on `POST /auth/register` — CAUSE FIXED.
   - Cause: with several validation errors, `GlobalExceptionHandler` returned the first one, but Bean Validation reports violations in no fixed order (a HashSet). The identical request `{"email":"short@test.com AND 1=2 --","password":"1234567"}` returned sometimes "Invalid email", sometimes the password message; ZAP saw the response change with its SQL payload and reported injection. There is no SQL injection: Spring Data queries are parameterized and the request never reaches the database.

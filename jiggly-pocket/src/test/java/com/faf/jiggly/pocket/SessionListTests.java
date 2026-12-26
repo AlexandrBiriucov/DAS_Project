@@ -268,7 +268,7 @@ class SessionListTests {
 
         for (var c : List.of(
                 new Case(change("wrong-password", NEW_PASSWORD), 401, "Current password is wrong"),
-                new Case(change("wrong-password", "wrong-password"), 401, "Current password is wrong"),
+                new Case(change("wrong-password", "wrong-password"), 400, "The new password must be different"),   // says nothing about the real one
                 new Case(change(PASSWORD, PASSWORD), 400, "The new password must be different"),
                 new Case(change(PASSWORD, "short"), 400, "New password must be 8 to 128 characters"),
                 new Case(change(PASSWORD, "x".repeat(129)), 400, "New password must be 8 to 128 characters"),

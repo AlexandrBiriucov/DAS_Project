@@ -197,7 +197,7 @@ const SCREENS = [
         ["Trash", "/files.html#trash", SAMPLE, "Restore or delete for good"],
     ]],
     ["Account and admin", [
-        ["Settings", "/settings.html", PARTLY, "Themes, sound and 2FA are real. Sessions, password and deleting the account are not"],
+        ["Settings", "/settings.html", PARTLY, "Everything is real except deleting the account"],
         ["Users (admin)", "/files.html#users", SAMPLE, "Example data here. A real admin sees the real accounts in the menu"],
         ["Security log (admin)", "/files.html#security-log", SAMPLE, "Logins, refused logins, admin actions"],
     ]],
