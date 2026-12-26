@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * Creates the first admin from values that only the person running the server can set.
@@ -23,9 +22,6 @@ public class FirstAdminService {
     /** Stricter than for normal users (8): this account manages all others. */
     static final int MIN_PASSWORD_LENGTH = 16;
     static final int MAX_EMAIL_LENGTH = 254;
-
-    /** Plain addresses only, so the admin can also log in through the web form. */
-    private static final Pattern EMAIL = Pattern.compile("[a-z0-9._%+-]+@[a-z0-9.-]+");
 
     public enum Result {
         CREATED,
@@ -60,7 +56,7 @@ public class FirstAdminService {
             throw new IllegalStateException("Set both JIGGLY_ADMIN_EMAIL and JIGGLY_ADMIN_PASSWORD, or neither");
         }
         var normalizedEmail = email.trim().toLowerCase(Locale.ROOT);   // the same form as in UserService
-        if (normalizedEmail.length() > MAX_EMAIL_LENGTH || !EMAIL.matcher(normalizedEmail).matches()) {
+        if (normalizedEmail.length() > MAX_EMAIL_LENGTH || !EmailRule.isValid(normalizedEmail)) {
             throw new IllegalStateException("JIGGLY_ADMIN_EMAIL is not a valid email address");
         }
         if (password.length() < MIN_PASSWORD_LENGTH

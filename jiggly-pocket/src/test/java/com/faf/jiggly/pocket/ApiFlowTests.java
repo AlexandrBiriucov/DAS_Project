@@ -3,6 +3,7 @@ package com.faf.jiggly.pocket;
 import com.faf.jiggly.pocket.domain.model.Role;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import com.faf.jiggly.pocket.domain.port.UserRepository;
+import com.faf.jiggly.pocket.domain.usecase.UserService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -57,6 +58,9 @@ class ApiFlowTests {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private UserService userService;
 
     /** One "user" = one HTTP client with its own cookie jar. */
     private HttpClient newClient() {
@@ -427,12 +431,12 @@ class ApiFlowTests {
 
     @Test
     void htmlInEmailIsReturnedAsPlainJsonData() throws Exception {
-        // a quoted local part may hold almost anything; @Email accepts it (see "Known limitations")
-        // (the part before @ may have at most 64 characters, so only 8 random characters)
+        // such an address can't be registered any more (EmailRule), but an old account may still have one
         var email = "\"<img src=x onerror=alert(1)>" + UUID.randomUUID().toString().substring(0, 8) + "\"@test.com";
         var credentials = JSON.writeValueAsString(java.util.Map.of("email", email, "password", PASSWORD));
         var client = newClient();
-        assertThat(postJson(client, "/auth/register", credentials).statusCode()).isEqualTo(201);
+        assertThat(postJson(client, "/auth/register", credentials).statusCode()).isEqualTo(400);
+        userService.register(email, PASSWORD);   // past the check, like an account from before
         assertThat(postJson(client, "/auth/login", credentials).statusCode()).isEqualTo(200);
 
         var me = get(client, "/auth/me");
