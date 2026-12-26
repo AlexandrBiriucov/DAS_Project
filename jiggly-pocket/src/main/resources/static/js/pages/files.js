@@ -1,5 +1,5 @@
 // "My files" page (files.html): menu, search, file types, list, preview, upload, delete.
-// Folders, stars, new names and sharing are examples from js/demo.js until the backend has them.
+// Folders, stars, new names and sharing are examples from js/demo.js until the backend has them; hidden by js/features.js.
 import { api } from "../api.js";
 import { askText, confirmDialog, openDialog } from "../components/dialog.js";
 import { renderFileList } from "../components/file-list.js";
@@ -12,6 +12,7 @@ import { button, icon, iconButton, progressBar, sampleBadge } from "../component
 import { uploadAll } from "../components/upload-queue.js";
 import { demo } from "../demo.js";
 import { $, clear, el, formatBytes, hideMessage, setBusy, showMessage } from "../dom.js";
+import { FEATURES } from "../features.js";
 import { SORTS, sortFiles } from "../file-sort.js";
 import { fileTypeOf } from "../file-types.js";
 import { slideIn, slideOut } from "../motion.js";
@@ -101,16 +102,16 @@ function draw() {
             list.querySelector(`[data-id="${CSS.escape(file.id)}"]`).classList.toggle("is-selected", checked);
             drawSelection();
         },
-        onStar: toggleStar,
-        onShare: share,
+        onStar: FEATURES.favourites && toggleStar,
+        onShare: FEATURES.sharing && share,
         menuItems: (file) => [
             { icon: "eye", label: "Preview", onClick: () => openPreview(file, visible) },
-            { icon: "edit", label: "Rename", onClick: () => rename(file) },
-            { icon: "folder", label: "Move to folder", onClick: () => move([file.id]) },
-            { icon: file.starred ? "star-on" : "star", label: file.starred ? "Remove star" : "Add star", onClick: () => toggleStar(file) },
-            { icon: "share", label: "Share", onClick: () => share(file) },
+            FEATURES.rename && { icon: "edit", label: "Rename", onClick: () => rename(file) },
+            FEATURES.folders && { icon: "folder", label: "Move to folder", onClick: () => move([file.id]) },
+            FEATURES.favourites && { icon: file.starred ? "star-on" : "star", label: file.starred ? "Remove star" : "Add star", onClick: () => toggleStar(file) },
+            FEATURES.sharing && { icon: "share", label: "Share", onClick: () => share(file) },
             { icon: "trash", label: "Delete", danger: true, onClick: () => deleteFiles([file]) },
-        ],
+        ].filter(Boolean),
     });
     count.textContent = String(visible.length);
     empty.hidden = visible.length > 0;
@@ -138,7 +139,7 @@ function drawSelection() {
     }
     selection.append(
         el("strong", { class: "selection__count", text: `${selected.size} selected` }),
-        button("Move", { iconName: "folder", small: true, onClick: () => move([...selected]) }),
+        ...(FEATURES.folders ? [button("Move", { iconName: "folder", small: true, onClick: () => move([...selected]) })] : []),
         button("Delete", {
             iconName: "trash", small: true, kind: "danger",
             onClick: () => deleteFiles(files.filter((file) => selected.has(file.id)).map(demo.withExtras)),
@@ -154,6 +155,9 @@ function drawSelection() {
 // ---------- examples (js/demo.js): folders, stars, names, sharing ----------
 
 function drawFolders(all) {
+    if (!FEATURES.folders) {
+        return;
+    }
     const head = $("#folders-head");
     const current = folders.find((folder) => folder.id === openFolder);
     head.replaceChildren(el("h2", { class: "section-title", text: current ? `Folder: ${current.name}` : "Folders" }), sampleBadge());
@@ -307,6 +311,13 @@ uploadForm.addEventListener("submit", async (event) => {
 
 // ---------- start ----------
 
+function drawStorage(storage) {
+    $("#storage").hidden = false;
+    $("#storage").append(el("div", { class: "card__head" }, el("h2", { class: "section-title", text: "Storage" }), sampleBadge()),
+        progressBar(storage.usedMb, storage.limitMb, "Used storage"),
+        el("p", { class: "muted small", text: `${storage.usedMb} of ${storage.limitMb} MB used` }));
+}
+
 async function start() {
     let me;
     try {
@@ -322,12 +333,14 @@ async function start() {
     $("#two-factor").classList.toggle("is-off", !me.twoFactorEnabled);
     $("#two-factor-text").textContent = me.twoFactorEnabled ? "2FA is on" : "2FA is off";
 
-    $("#files-actions").append(button("New folder", { iconName: "plus", onClick: createFolder }));
-    const [allFolders, storage] = await Promise.all([demo.listFolders(), demo.storage()]);
-    folders = allFolders;
-    $("#storage").append(el("div", { class: "card__head" }, el("h2", { class: "section-title", text: "Storage" }), sampleBadge()),
-        progressBar(storage.usedMb, storage.limitMb, "Used storage"),
-        el("p", { class: "muted small", text: `${storage.usedMb} of ${storage.limitMb} MB used` }));
+    if (FEATURES.folders) {
+        $("#folders-section").hidden = false;
+        $("#files-actions").append(button("New folder", { iconName: "plus", onClick: createFolder }));
+        folders = await demo.listFolders();
+    }
+    if (FEATURES.storage) {
+        drawStorage(await demo.storage());
+    }
     setupViews({ own: $("#files-view"), container: $("#view"), views: userViews(me) });
     window.addEventListener("hashchange", () => {
         if (window.location.hash === "") {

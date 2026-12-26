@@ -8,6 +8,7 @@ import { alertBox, button, card, chip, fileIcon, icon, iconButton, list, numberT
 import { demo } from "../demo.js";
 import { clear, el, formatDate } from "../dom.js";
 import { deviceName, eventInfo } from "../events.js";
+import { FEATURES } from "../features.js";
 import { securityLogView, usersView } from "./admin-views.js";
 
 const LATEST = 5;
@@ -18,11 +19,11 @@ export function userViews(me) {
     }
     return {
         home: { title: "Home", render: (main) => renderHome(main, me) },
-        shared: { title: "Shared", render: renderShared },
-        favourites: { title: "Favourites", render: renderFavourites },
         recent: { title: "Recent", render: renderRecent },
-        trash: { title: "Trash", render: renderTrash },
-        screens: { title: "All screens", render: renderScreens },
+        ...(FEATURES.sharing && { shared: { title: "Shared", render: renderShared } }),
+        ...(FEATURES.favourites && { favourites: { title: "Favourites", render: renderFavourites } }),
+        ...(FEATURES.trash && { trash: { title: "Trash", render: renderTrash } }),
+        ...(FEATURES.allScreens && { screens: { title: "All screens", render: renderScreens } }),
     };
 }
 
@@ -65,8 +66,8 @@ async function renderHome(main, me) {
     main.append(
         el("div", { class: "number-tiles" },
             numberTile(files.length === 1 ? "file" : "files", files.length, "files"),
-            numberTile("favourites (sample)", files.filter((file) => file.starred).length, "star"),
-            numberTile("shared with you (sample)", shared.length, "share"),
+            FEATURES.favourites && numberTile("favourites (sample)", files.filter((file) => file.starred).length, "star"),
+            FEATURES.sharing && numberTile("shared with you (sample)", shared.length, "share"),
             numberTile("two-factor login", me.twoFactorEnabled ? "On" : "Off", "phone")),
         el("div", { class: "columns" },
             card("Latest files", { action: linkTo("/files.html", "All files") },
@@ -75,7 +76,7 @@ async function renderHome(main, me) {
                 el("li", {}, icon("lock"), "Files are encrypted"),
                 el("li", { class: me.twoFactorEnabled ? "" : "is-off" }, icon("phone"), me.twoFactorEnabled ? "2FA is on" : "2FA is off: turn it on in Settings"))),
             card("Recent activity", { action: linkTo("/files.html#recent", "Show all") }, activity),
-            card("Shared with you", { sample: true, action: linkTo("/files.html#shared", "Show all") },
+            FEATURES.sharing && card("Shared with you", { sample: true, action: linkTo("/files.html#shared", "Show all") },
                 list(shared.slice(0, 3).map((file) => row({ left: fileIcon(file.title), title: file.title, sub: `from ${file.owner}` })), "Nothing yet."))));
 }
 

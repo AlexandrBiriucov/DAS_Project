@@ -8,7 +8,7 @@ import { chip, fileIcon, icon, iconButton } from "./ui.js";
 
 /**
  * Renders `files` into the <ul> `list`. `selected` is a Set of file ids.
- * actions: onOpen(file), onSelect(file, checked), onStar(file), onShare(file), menuItems(file) → items for menuButton
+ * actions: onOpen(file), onSelect(file, checked), onStar(file) and onShare(file) (without them no button), menuItems(file) → items for menuButton
  */
 export function renderFileList(list, files, selected, actions) {
     clear(list);
@@ -40,9 +40,9 @@ function fileRow(file, checked, { onOpen, onSelect, onStar, onShare, menuItems }
             el("p", { class: "file-row__meta", text: formatDate(file.createdAt) })),
         el("div", { class: "file-row__actions" },
             file.sharedCount > 0 ? chip(`Shared: ${file.sharedCount}`, "ok") : null,
-            iconButton(file.starred ? "star-on" : "star", `Favourite: ${file.title}`,
+            onStar && iconButton(file.starred ? "star-on" : "star", `Favourite: ${file.title}`,
                 { pressed: file.starred, className: "icon-btn--extra", onClick: () => onStar(file) }),
-            iconButton("share", `Share ${file.title}`, { className: "icon-btn--extra", onClick: () => onShare(file) }),
+            onShare && iconButton("share", `Share ${file.title}`, { className: "icon-btn--extra", onClick: () => onShare(file) }),
             download,
             menuButton(`More actions for ${file.title}`, menuItems(file))));
 }

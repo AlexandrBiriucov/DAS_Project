@@ -553,9 +553,9 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
    A click on the **name** shows images and text in a window. **...** → **Delete** (or tick several files → **Delete**)
    asks for confirmation, then removes the rows and the encrypted files for good.
-   **Everything marked "Sample"** (folders, stars, renaming, sharing, Shared, Favourites, Recent, Trash, storage, sessions,
-   password change, deleting the account, security log) only shows the design: nothing is sent or saved, a reload resets it.
-   **All screens** in the menu lists every screen and whether it works. An admin (needs the roles from `main`) sees the real **Users** page.
+   **Planned features** (folders, favourites, rename, sharing, trash, storage, delete account) are hidden until their server
+   part exists: `js/features.js`. To see their screens with sample data, set the switch to `true` there and refresh (don't
+   commit that). `allScreens: true` also shows a page with every screen. An admin lands on the real **Users** page.
 5. **Settings** (menu): your email; **Appearance**: six themes, the new colors spread from the clicked card (kept in this browser, cookie `theme`);
    **Sound and motion**: sounds, sound on hover (off at first), volume, animations (cookies `sound`, `hover`, `volume`, `motion`).
    **Sound on / Sound off** in the menu does the same on every page. The first sound comes with the first click (browser rule).
@@ -587,7 +587,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 | Edited display cookies are harmless (UX.5) | F12 → Console: `document.cookie='theme=<b>x; Path=/'; document.cookie='volume=abc; Path=/'`, reload | default colors, normal volume, no error; the value is never shown on the page |
 | No sound or motion when off (UX.5) | Settings: turn off **Sounds** and **Animations**, click around, reload | silent, nothing moves, still off after the reload |
 | Preview never runs a file (UX.6) | upload a `.txt` with `<script>alert(1)</script>`, click its name | the text is shown, no alert |
-| Sample features send nothing (UX.6) | F12 → Network, create a folder, rename and share a file, submit "Change password" | no request at all |
+| Sample features send nothing (UX.6) | switch `folders`, `rename` and `sharing` on in `js/features.js`, F12 → Network, create a folder, rename and share a file | no request at all |
 | Session ended (UX.6) | log out in a second tab, reload `/files.html` in the first | login page with "Please log in. Your session has ended ..." |
 | Sort does not ask the server (UX.1) | F12 → Network on `/files.html`, change **Sort** | no new request; the list is reordered |
 | Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |

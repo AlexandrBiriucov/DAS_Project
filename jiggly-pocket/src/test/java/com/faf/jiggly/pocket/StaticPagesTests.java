@@ -71,7 +71,7 @@ class StaticPagesTests {
                 "/css/base.css", "/css/components.css", "/css/dashboard.css",
                 "/js/api.js", "/js/dom.js", "/js/pages/login.js", "/js/pages/register.js", "/js/pages/files.js", "/js/pages/settings.js",
                 "/js/theme.js", "/js/file-types.js", "/js/components/sidebar.js", "/js/components/theme-picker.js", "/js/components/feel-settings.js",
-                "/js/components/sound-button.js", "/js/prefs.js", "/js/motion.js", "/js/sound.js", "/css/motion.css", "/css/views.css", "/js/router.js", "/js/demo.js", "/js/events.js", "/js/pages/views.js", "/js/pages/admin-views.js", "/js/pages/public-views.js",
+                "/js/components/sound-button.js", "/js/prefs.js", "/js/motion.js", "/js/sound.js", "/css/motion.css", "/css/views.css", "/js/router.js", "/js/demo.js", "/js/events.js", "/js/features.js", "/js/pages/views.js", "/js/pages/admin-views.js", "/js/pages/public-views.js",
                 "/js/components/ui.js", "/js/components/dialog.js", "/js/components/menu.js", "/js/components/toast.js", "/js/components/preview.js",
                 "/js/components/share-dialog.js", "/js/components/upload-queue.js", "/js/components/account-cards.js", "/js/components/sessions-card.js", "/js/components/password-card.js", "/img/icon-folder.svg", "/js/components/type-tiles.js",
                 "/js/components/file-list.js", "/js/components/qr-code.js", "/js/lib/qrcodegen.js", "/img/logo.svg", "/img/icon-files.svg", "/img/icon-settings.svg")) {

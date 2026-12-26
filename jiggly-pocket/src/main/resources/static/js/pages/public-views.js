@@ -2,8 +2,9 @@
 import { button, card, field, fileIcon, icon, sampleBadge } from "../components/ui.js";
 import { sampleToast } from "../components/toast.js";
 import { el, safeLogo } from "../dom.js";
+import { FEATURES } from "../features.js";
 
-const FEATURES = [
+const PROMISES = [
     ["lock", "Encrypted storage", "Every file is encrypted with AES-256 before it is saved."],
     ["phone", "Two-factor login", "Add a code from your phone to your password."],
     ["user", "Only yours", "Nobody else can open your files, not even an admin."],
@@ -23,7 +24,7 @@ function renderStart(main) {
                 el("p", { class: "muted start__lead", text: "Jiggly encrypts every file before it is saved. Only you can open it." }),
                 el("div", { class: "actions" }, el("a", { class: "btn btn--primary", text: "Create account", attrs: { href: "/register.html" } }))),
             el("div", { class: "start__safe" }, safeLogo())),
-        el("div", { class: "start__features" }, ...FEATURES.map(([name, title, text]) =>
+        el("div", { class: "start__features" }, ...PROMISES.map(([name, title, text]) =>
             el("section", { class: "section" }, icon(name), el("h2", { class: "section-title", text: title }), el("p", { class: "muted", text })))));
 }
 
@@ -47,5 +48,5 @@ function renderLink(main) {
 
 export const PUBLIC_VIEWS = {
     start: { title: "Your files, locked for everyone else", render: renderStart },
-    link: { title: "Shared file", render: renderLink },
+    ...(FEATURES.shareLinks && { link: { title: "Shared file", render: renderLink } }),
 };

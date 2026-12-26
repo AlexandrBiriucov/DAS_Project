@@ -11,6 +11,7 @@ import { sessionsCard } from "../components/sessions-card.js";
 import { renderSidebar } from "../components/sidebar.js";
 import { themePicker } from "../components/theme-picker.js";
 import { $, hideMessage, setBusy, showMessage } from "../dom.js";
+import { FEATURES } from "../features.js";
 import { setupViews } from "../router.js";
 import { setupSounds } from "../sound.js";
 import { userViews } from "./views.js";
@@ -166,7 +167,7 @@ async function start() {
     $("#feel-settings").append(...feelSettings());
     const sessions = sessionsCard();
     reloadSessions = sessions.reload;
-    $("#account-cards").append(sessions.card, passwordCard(() => twoFactorOn, sessions.reload), deleteCard(me));
+    $("#account-cards").append(sessions.card, passwordCard(() => twoFactorOn, sessions.reload), FEATURES.deleteAccount ? deleteCard(me) : "");
     showState(me.twoFactorEnabled);
     setupViews({ own: $("#settings-view"), container: $("#view"), views: userViews(me) });
 }

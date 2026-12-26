@@ -30,7 +30,8 @@
                    aria-label="Search your files" autocomplete="off">
         </label>
 
-        <section class="section">
+        <!-- folders and storage: shown by files.js when they are switched on in js/features.js -->
+        <section id="folders-section" class="section" hidden>
             <div id="folders-head" class="card__head"></div>
             <div id="folders" class="folders"></div>
         </section>
@@ -80,7 +81,7 @@
             <ul id="uploads" class="uploads"></ul>
         </section>
 
-        <section id="storage" class="card section"></section>
+        <section id="storage" class="card section" hidden></section>
 
         <section class="card section">
             <h2 class="section-title">Security</h2>
