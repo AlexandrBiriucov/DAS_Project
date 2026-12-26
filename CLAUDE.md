@@ -15,6 +15,7 @@ change should keep (or add) the tests that prove it.
   5. Stop and wait for "next step". Don't start the next step on your own.
 - Never commit. The user reviews and commits.
 - Keep `TESTING.md` up to date in the same step whenever endpoints, configuration, the auth flow or how to run things change.
+- Work in scratch copies only by their exact path (`cd "$D" || exit 1`, never a glob) and never write a relative `.env`: on 2026-12-27 a failed `cd` overwrote the project's `.env`; it could be recovered only from the old container. The encryption key must never be lost, all files depend on it.
 - The user often runs the app with `java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar --spring.web.resources.static-locations=file:jiggly-pocket/src/main/resources/static/` (port 8080, pages read live from the source folder, a browser refresh shows changes). While it runs, the jar is locked: `mvnw package`/`clean` in the project breaks that running app. Check `netstat -ano | findstr :8080` first; if it runs, build and run the tests in a copy of the project (pom.xml, mvnw*, .mvn, jiggly-pocket/pom.xml + src in a scratch folder), or ask the user to stop it. Never stop the user's app yourself.
 - Docker Desktop is often off: the tests need it (`docker desktop start`, then check `docker info`).
 
@@ -280,10 +281,10 @@ Rules for both: only the owner, from the session; somebody else's, unknown and i
 - RF.4 — DONE: tests with RF.2 and RF.3; Postman: star, rename and a refused name in folder 2, Bob's two attempts in folder 4 (written, not run by Claude).
 - RF.5 — DONE: `js/components/rename-dialog.js` (only the name, the ending is shown behind the field; `splitName` in `file-types.js` has the same rule as `FileName.java`, change both together), stars pinned to the top in every sort order (`file-sort.js`), Favourites page and Home number real, both switches `true`, their samples deleted from `demo.js`. Checked in the browser, also with HTML as a new name.
 
-## Phase Deployment + CD — D.1 DONE, next D.2, branch `feature/deployment`
+## Phase Deployment + CD — D.1, D.2 DONE, next D.3, branch `feature/deployment`
 Decided with the user (2026-12-27): deploy before the next features, then every merge into `main` goes online by itself. The **server asks for new versions** (pull), GitHub gets no key to the server. Server: Hetzner or DigitalOcean (about 4 GB, rented only when needed), name from DuckDNS. A new feature stays hidden in `js/features.js` until it's finished, so `main` can go online at any time.
 - D.1 — DONE: `EmailRule` (domain), used by the registration (`@Email(regexp = ...)`, one annotation, so the error order stays fixed) and the first admin. The login doesn't check it. Tests: `EmailRuleTests` (incl. the ZAP addresses, a Cyrillic look-alike, crafted input in time), `htmlInEmailIsReturnedAsPlainJsonData`.
-- D.2 — GitHub builds the app and nginx images after a merge into `main`, only when all checks are green, and stores them in GitHub's registry (ghcr.io, public like the repo, never a secret inside).
+- D.2 — DONE (runs for the first time after the merge): job `publish-images` in `ci.yml`, only on `main` and only after `build-and-test`: builds both images, scans exactly these with Trivy, stores them at `ghcr.io/alexandrbiriucov/jiggly-pocket` and `jiggly-nginx`, tagged with the commit; the tag `main` moves only when both are stored. Only this job has `packages: write`; it logs in with the run's own `GITHUB_TOKEN`. `compose.server.yaml` (on top of `compose.yaml`) uses the images instead of building, publishes no database port and restarts containers by itself; `JIGGLY_VERSION` in `.env` = `main` or a commit (the way back). Images are public: never copy a secret into them. For newer Ubuntu/Alpine updates without a code change: run the last CI run on `main` again.
 - D.3 — the user's ZAP scan (5.8, TESTING.md section 12).
 - D.4 — rent the server, DuckDNS name, firewall (80, 443, SSH), SSH only with a key.
 - D.5 — start the app there: own `.env` with new secrets, Let's Encrypt (with renewal), `server_name`, `docker compose` with the images from D.2, then HSTS (first 300 seconds).

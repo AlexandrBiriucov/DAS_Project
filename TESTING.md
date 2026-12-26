@@ -26,6 +26,9 @@ docker version     # must show a "Server" part: Docker Desktop is running
 ## 1. One-time setup on a new machine: the `.env` file
 
 `.env` holds the secrets. It is in `.gitignore`, so it is never committed: everyone creates their own.
+**Keep a copy of this file in a safe place (e.g. a password manager).** Without `JIGGLY_ENCRYPTION_KEY` nobody can ever open
+the uploaded files again, not even with the database.
+
 It needs **these 4 values** (the first admin is optional, see below):
 
 | Variable | Value |
@@ -150,6 +153,22 @@ a HIGH or CRITICAL vulnerability **that already has a fix**. The tables at the e
 
 Docker on your PC keeps old build steps. To get the newest updates in your local image:
 `docker compose build --pull --no-cache jiggly-pocket`
+
+### Images for the server (D.2)
+
+After every merge into `main`, the job **publish-images** (in `ci.yml`, after `build-and-test`) builds the app and nginx
+images, scans them and stores them on GitHub. See them on the repository page on the right under **Packages**. After the very
+first run open each package → **Package settings** and check that it is **Public** (otherwise the server can't download it).
+
+Try the server setup on your PC (downloads instead of building; stop the normal one first with `docker compose down`,
+never with `-v`):
+
+```powershell
+docker compose -f compose.yaml -f compose.server.yaml pull
+docker compose -f compose.yaml -f compose.server.yaml up -d
+```
+Go back to an older version: `JIGGLY_VERSION=<hash of the commit>` in `.env`, then the same `up -d`. Afterwards the normal way
+again with `docker compose up --build -d`.
 
 ### `main` is protected
 

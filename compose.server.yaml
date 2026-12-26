@@ -1,0 +1,17 @@
+# Only for the real server, on top of compose.yaml:
+#   docker compose -f compose.yaml -f compose.server.yaml up -d
+# The server doesn't build anything: it downloads the images GitHub has built, tested and scanned (.github/workflows/ci.yml).
+# JIGGLY_VERSION in .env: "main" = the newest one, or the hash of a commit to go back to exactly that version.
+services:
+  postgres:
+    ports: !reset []       # nobody but the app needs the database, not even programs on the server itself
+
+  jiggly-pocket:
+    image: ghcr.io/alexandrbiriucov/jiggly-pocket:${JIGGLY_VERSION:-main}
+    build: !reset null
+    restart: unless-stopped   # also after a crash or a restart of the server
+
+  nginx:
+    image: ghcr.io/alexandrbiriucov/jiggly-nginx:${JIGGLY_VERSION:-main}
+    build: !reset null
+    restart: unless-stopped
