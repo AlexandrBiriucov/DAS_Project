@@ -1,0 +1,40 @@
+// Uploads several files one after the other and shows the progress of each.
+// Every file is its own request; the server checks each one (type, size, name).
+import { api } from "../api.js";
+import { clear, el } from "../dom.js";
+import { progressBar } from "./ui.js";
+
+/** Resolves to {done, failed}. One refused file doesn't stop the others. */
+export async function uploadAll(container, files, description) {
+    clear(container);
+    const lines = files.map((file) => {
+        const bar = progressBar(0, 1, `Upload of ${file.name}`);
+        const state = el("span", { class: "muted", text: "Waiting" });
+        const line = el("li", { class: "upload" },
+            el("div", { class: "upload__head" }, el("span", { class: "upload__name", text: file.name }), state), bar);
+        return { file, bar, state, line };
+    });
+    container.append(...lines.map(({ line }) => line));
+
+    let done = 0;
+    for (const { file, bar, state, line } of lines) {
+        try {
+            await api.uploadFile(file, description, (part) => {
+                bar.value = part;
+                // all bytes sent, the server still checks and encrypts
+                state.textContent = part < 1 ? `${Math.round(part * 100)}%` : "Encrypting…";
+            });
+            done += 1;
+            bar.value = 1;
+            state.textContent = "Done";
+            line.classList.add("is-done");
+        } catch (error) {
+            state.textContent = error.message;   // the server's reason, e.g. 413 or 415
+            line.classList.add("is-failed");
+            if (error.status === 401) {
+                break;   // logged out: api.js already goes to the login page
+            }
+        }
+    }
+    return { done, failed: files.length - done };
+}

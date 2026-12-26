@@ -9,21 +9,32 @@
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/dashboard.css">
+    <link rel="stylesheet" href="/css/views.css">
+    <link rel="stylesheet" href="/css/motion.css">
     <script type="module" src="/js/pages/files.js"></script>
 </head>
 <body class="shell">
 <!-- filled by js/components/sidebar.js, the same on every page -->
 <nav id="sidebar" class="sidebar" aria-label="Main menu"></nav>
 
-<div class="dash">
+<div id="files-view" class="dash">
     <main class="dash__main">
-        <h1 class="dash__title">My files</h1>
+        <header class="page-head">
+            <h1 class="dash__title">My files</h1>
+            <div id="files-actions" class="actions"></div>
+        </header>
 
         <label class="search">
             <span class="icon icon--search"></span>
             <input id="search" class="search__input" type="search" placeholder="Search your files"
                    aria-label="Search your files" autocomplete="off">
         </label>
+
+        <!-- folders and storage: shown by files.js when they are switched on in js/features.js -->
+        <section id="folders-section" class="section" hidden>
+            <div id="folders-head" class="card__head"></div>
+            <div id="folders" class="folders"></div>
+        </section>
 
         <section class="section">
             <h2 class="section-title">File types</h2>
@@ -34,8 +45,14 @@
             <div class="files__head">
                 <h2 class="section-title">Files</h2>
                 <span id="file-count" class="badge">0</span>
+                <label class="sort">
+                    <span>Sort</span>
+                    <!-- options come from js/file-sort.js -->
+                    <select id="sort" class="sort__select"></select>
+                </label>
             </div>
             <p id="list-error" class="alert alert--error" role="alert" hidden></p>
+            <div id="selection" class="selection" hidden></div>
             <p id="files-loading" class="muted">Loading…</p>
             <ul id="file-list" class="file-list"></ul>
             <p id="files-empty" class="empty" hidden></p>
@@ -44,15 +61,15 @@
 
     <aside class="dash__side">
         <section class="card section">
-            <h2 class="section-title">Add a file</h2>
+            <h2 class="section-title">Add files</h2>
             <p id="upload-info" class="alert alert--success" role="status" hidden></p>
             <p id="upload-error" class="alert alert--error" role="alert" hidden></p>
             <form id="upload-form" class="form" method="post">
                 <label id="dropzone" class="dropzone">
                     <span class="icon icon--upload"></span>
-                    <span id="file-name" class="dropzone__name">Choose a file or drop it here</span>
+                    <span id="file-name" class="dropzone__name">Choose files or drop them here</span>
                     <span class="muted small">PNG, JPG, GIF, PDF or TXT, up to 10 MB</span>
-                    <input id="file-input" class="dropzone__input" type="file" name="file" required
+                    <input id="file-input" class="dropzone__input" type="file" name="file" required multiple
                            accept=".png,.jpg,.jpeg,.gif,.pdf,.txt">
                 </label>
                 <label class="field">
@@ -61,7 +78,10 @@
                 </label>
                 <button class="btn btn--primary btn--block" type="submit">Upload</button>
             </form>
+            <ul id="uploads" class="uploads"></ul>
         </section>
+
+        <section id="storage" class="card section" hidden></section>
 
         <section class="card section">
             <h2 class="section-title">Security</h2>
@@ -72,5 +92,8 @@
         </section>
     </aside>
 </div>
+
+<!-- the other screens, chosen by the part after # (js/router.js, js/pages/views.js) -->
+<div id="view" class="dash dash--view" hidden></div>
 </body>
 </html>

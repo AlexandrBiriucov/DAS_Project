@@ -1,9 +1,11 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.model.DocumentDraft;
 import com.faf.jiggly.pocket.domain.port.FileStorage;
 import com.faf.jiggly.pocket.domain.usecase.DocumentService;
 import com.faf.jiggly.pocket.domain.usecase.FileValidator;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
@@ -50,11 +52,14 @@ public class FileController {
     private final DocumentService documentService;
     private final FileStorage fileStore;
     private final FileValidator fileValidator;
+    private final AuditTrail auditTrail;
 
-    public FileController(DocumentService documentService, FileStorage fileStore, FileValidator fileValidator) {
+    public FileController(DocumentService documentService, FileStorage fileStore, FileValidator fileValidator,
+                          AuditTrail auditTrail) {
         this.documentService = documentService;
         this.fileStore = fileStore;
         this.fileValidator = fileValidator;
+        this.auditTrail = auditTrail;
     }
 
     /**
@@ -78,7 +83,8 @@ public class FileController {
                                     @Size(max = 500, message = "Description must be at most 500 characters")
                                     @Pattern(regexp = InputRules.NO_CONTROL_CHARS,
                                             message = "Description must not contain control characters")
-                                    String description) throws IOException {
+                                    String description,
+                                    HttpServletRequest request) throws IOException {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "File is empty"));
         }
@@ -105,12 +111,14 @@ public class FileController {
                 .description(Optional.ofNullable(description))
                 .build();
         var document = documentService.saveDocument(draft, storedName);
+        auditTrail.add(AuditEventType.FILE_UPLOADED, user.userId(), request);
 
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", document.id().toString()));
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> download(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
+    public ResponseEntity<?> download(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                      HttpServletRequest request) {
         UUID documentId;
         try {
             documentId = UUID.fromString(id);
@@ -137,6 +145,7 @@ public class FileController {
             return notFound();
         }
 
+        auditTrail.add(AuditEventType.FILE_DOWNLOADED, user.userId(), request);
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION,
@@ -150,16 +159,19 @@ public class FileController {
      * the same 404 as download, so nobody can probe for other users' ids.
      */
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> delete(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
+    public ResponseEntity<?> delete(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                    HttpServletRequest request) {
         UUID documentId;
         try {
             documentId = UUID.fromString(id);
         } catch (IllegalArgumentException e) {
             return notFound();
         }
-        return documentService.deleteDocument(user.userId(), documentId)
-                ? ResponseEntity.noContent().build()   // 204, no body
-                : notFound();
+        if (!documentService.deleteDocument(user.userId(), documentId)) {
+            return notFound();
+        }
+        auditTrail.add(AuditEventType.FILE_DELETED, user.userId(), request);
+        return ResponseEntity.noContent().build();
     }
 
     private static ResponseEntity<Map<String, String>> notFound() {

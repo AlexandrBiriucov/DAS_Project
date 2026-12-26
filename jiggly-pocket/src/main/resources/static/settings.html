@@ -9,13 +9,15 @@
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/dashboard.css">
+    <link rel="stylesheet" href="/css/views.css">
+    <link rel="stylesheet" href="/css/motion.css">
     <script type="module" src="/js/pages/settings.js"></script>
 </head>
 <body class="shell">
 <!-- filled by js/components/sidebar.js, the same on every page -->
 <nav id="sidebar" class="sidebar" aria-label="Main menu"></nav>
 
-<div class="dash dash--single">
+<div id="settings-view" class="dash dash--single">
     <main class="dash__main settings">
         <h1 class="dash__title">Settings</h1>
 
@@ -28,7 +30,12 @@
 
         <section class="card section">
             <h2 class="section-title">Appearance</h2>
-            <div id="theme-switch"></div>
+            <div id="theme-picker"></div>
+        </section>
+
+        <section class="card section">
+            <h2 class="section-title">Sound and motion</h2>
+            <div id="feel-settings"></div>
         </section>
 
         <section class="card section">
@@ -66,10 +73,13 @@
 
             <!-- 2FA on: turning it off needs the password and a new code -->
             <form id="disable-form" class="form" method="post" hidden>
-                <label class="field">
-                    <span class="field__label">Password</span>
-                    <input type="password" name="password" autocomplete="current-password" required maxlength="128">
-                </label>
+                <div class="field">
+                    <label class="field__label" for="disable-password">Password</label>
+                    <div class="password">
+                        <input id="disable-password" type="password" name="password" autocomplete="current-password" required maxlength="128">
+                        <button class="password__toggle" type="button" aria-controls="disable-password" hidden>Show</button>
+                    </div>
+                </div>
                 <label class="field">
                     <span class="field__label">Code</span>
                     <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
@@ -80,7 +90,12 @@
                 </div>
             </form>
         </section>
+
+        <!-- js/components/account-cards.js -->
+        <div id="account-cards" class="dash__cards"></div>
     </main>
 </div>
+<!-- the other screens, chosen by the part after # (js/router.js, js/pages/views.js) -->
+<div id="view" class="dash dash--view" hidden></div>
 </body>
 </html>

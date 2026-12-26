@@ -47,15 +47,16 @@ public class AuditEventRepositoryAdapter implements AuditEventRepository {
     }
 
     @Override
-    public List<Activity> findByUser(UserId user, int size, long offset) {
+    public List<Activity> findByUser(UserId user, Set<AuditEventType> types, int size, long offset) {
         return jdbc.sql("""
                 select type, browser, system, actor_id is not null as by_admin, created_at
                 from audit_events
-                where user_id = :userId
+                where user_id = :userId and type in (:types)
                 order by id desc
                 limit :size offset :offset
                 """)
                 .param("userId", user.id())
+                .param("types", names(types))
                 .param("size", size)
                 .param("offset", offset)
                 .query((row, number) -> new Activity(
@@ -68,9 +69,10 @@ public class AuditEventRepositoryAdapter implements AuditEventRepository {
     }
 
     @Override
-    public int countByUser(UserId user) {
-        return jdbc.sql("select count(*) from audit_events where user_id = :userId")
+    public int countByUser(UserId user, Set<AuditEventType> types) {
+        return jdbc.sql("select count(*) from audit_events where user_id = :userId and type in (:types)")
                 .param("userId", user.id())
+                .param("types", names(types))
                 .query(Integer.class)
                 .single();
     }

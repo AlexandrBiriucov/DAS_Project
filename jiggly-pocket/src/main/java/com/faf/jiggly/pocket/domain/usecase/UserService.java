@@ -81,16 +81,15 @@ public class UserService {
     }
 
     /**
-     * Returns false (and changes nothing) if the current password is wrong.
+     * The rules for a new password. Says nothing about whether the current one is right: it is only compared as typed.
      *
      * @throws InvalidPasswordException the new password can't be used
      */
-    public boolean changePassword(UserId id, String currentPassword, String newPassword) {
-        var user = userRepository.findById(id).orElseThrow(() -> new IllegalStateException("User not found"));
-        if (!passwordMatches(user, currentPassword)) {
-            LOG.info("Password change refused for user {}", id.asString());
-            return false;
-        }
+    public void checkNewPassword(UserId id, String currentPassword, String newPassword) {
+        checkNewPassword(load(id), currentPassword, newPassword);
+    }
+
+    private static void checkNewPassword(User user, String currentPassword, String newPassword) {
         if (tooLongForBcrypt(newPassword)) {
             throw new InvalidPasswordException("Password must be at most " + BCRYPT_MAX_BYTES + " bytes");
         }
@@ -101,12 +100,30 @@ public class UserService {
         if (newPassword.equals(currentPassword)) {
             throw new InvalidPasswordException("The new password must be different");
         }
+    }
+
+    /**
+     * Returns false (and changes nothing) if the current password is wrong.
+     *
+     * @throws InvalidPasswordException the new password can't be used
+     */
+    public boolean changePassword(UserId id, String currentPassword, String newPassword) {
+        var user = load(id);
+        checkNewPassword(user, currentPassword, newPassword);
+        if (!passwordMatches(user, currentPassword)) {
+            LOG.info("Password change refused for user {}", id.asString());
+            return false;
+        }
         // only if the stored hash is still the one just checked: of two parallel changes, only one wins
         var changed = userRepository.changePasswordHash(id, user.passwordHash(), passwordEncoder.encode(newPassword));
         if (changed) {
             LOG.info("Password changed for user {}", id.asString());
         }
         return changed;
+    }
+
+    private User load(UserId id) {
+        return userRepository.findById(id).orElseThrow(() -> new IllegalStateException("User not found"));
     }
 
     static String normalize(String email) {

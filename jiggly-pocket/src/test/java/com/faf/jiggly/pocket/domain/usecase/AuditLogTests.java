@@ -35,11 +35,11 @@ class AuditLogTests {
     @Test
     void aHugePageNumberNeverBecomesANegativeOffset() {
         // the controllers refuse such a page already, but the calculation must not depend on them
-        auditLog.securityEvents(Integer.MAX_VALUE);
-        auditLog.activityOf(UserId.of(UUID.randomUUID()), Integer.MAX_VALUE);
+        auditLog.securityEvents(Optional.empty(), Integer.MAX_VALUE);
+        auditLog.activityOf(UserId.of(UUID.randomUUID()), Optional.empty(), Integer.MAX_VALUE);
 
         verify(repository).findByTypes(any(), eq(20), eq(42_949_672_940L));
-        verify(repository).findByUser(any(), eq(20), eq(42_949_672_940L));
+        verify(repository).findByUser(any(), any(), eq(20), eq(42_949_672_940L));
     }
 
     @Test

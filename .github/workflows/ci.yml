@@ -22,6 +22,10 @@ jobs:
         with:
           persist-credentials: false   # don't leave GitHub's access token on the machine
 
+      # first, because it takes only a second (Node.js is already installed on GitHub's machine)
+      - name: Check the JavaScript of the pages
+        run: node --experimental-vm-modules .github/scripts/check-javascript.mjs
+
       - name: Install Java 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         with:

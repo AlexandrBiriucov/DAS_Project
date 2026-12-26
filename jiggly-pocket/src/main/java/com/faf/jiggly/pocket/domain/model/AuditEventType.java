@@ -22,5 +22,20 @@ public enum AuditEventType {
     TWO_FACTOR_DISABLE_FAILED,
     /** By an admin (the actor). */
     ACCOUNT_LOCKED,
-    ACCOUNT_UNLOCKED
+    ACCOUNT_UNLOCKED,
+    /** File actions never say which file: its name may be private and would outlive the file here. */
+    FILE_UPLOADED,
+    /** Also for the preview: the server can't tell looking from saving. */
+    FILE_DOWNLOADED,
+    FILE_DELETED;
+
+    /** The tabs of "Recent activity". */
+    public enum Kind { ACCOUNT, FILES }
+
+    public Kind kind() {
+        return switch (this) {
+            case FILE_UPLOADED, FILE_DOWNLOADED, FILE_DELETED -> Kind.FILES;
+            default -> Kind.ACCOUNT;
+        };
+    }
 }

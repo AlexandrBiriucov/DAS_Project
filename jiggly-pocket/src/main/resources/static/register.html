@@ -8,6 +8,7 @@
     <script src="/js/theme.js"></script>
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/motion.css">
     <script type="module" src="/js/pages/register.js"></script>
 </head>
 <body>
@@ -22,14 +23,20 @@
                     <span class="field__label">Email</span>
                     <input type="email" name="email" autocomplete="username" required maxlength="254">
                 </label>
-                <label class="field">
-                    <span class="field__label">Password <span class="muted">8–128 characters</span></span>
-                    <input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="128">
-                </label>
-                <label class="field">
-                    <span class="field__label">Repeat password</span>
-                    <input type="password" name="confirm" autocomplete="new-password" required minlength="8" maxlength="128">
-                </label>
+                <div class="field">
+                    <label class="field__label" for="register-password">Password <span class="muted">8–128 characters</span></label>
+                    <div class="password">
+                        <input id="register-password" type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="128">
+                        <button class="password__toggle" type="button" aria-controls="register-password" hidden>Show</button>
+                    </div>
+                </div>
+                <div class="field">
+                    <label class="field__label" for="register-confirm">Repeat password</label>
+                    <div class="password">
+                        <input id="register-confirm" type="password" name="confirm" autocomplete="new-password" required minlength="8" maxlength="128">
+                        <button class="password__toggle" type="button" aria-controls="register-confirm" hidden>Show</button>
+                    </div>
+                </div>
                 <button class="btn btn--primary btn--block" type="submit">Create account</button>
             </form>
             <p class="switch muted">Already registered? <a href="/">Log in</a></p>

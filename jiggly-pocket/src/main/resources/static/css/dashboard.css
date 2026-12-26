@@ -201,7 +201,7 @@
     }
 }
 
-/* phones: theme switch and logout show only their icons (screen readers still read the text) */
+/* phones: sound and logout show only their icons (screen readers still read the text) */
 @media (max-width: 480px) {
     .nav-item__label {
         position: absolute;
@@ -221,6 +221,101 @@
 
 .settings p {
     margin: 0;
+}
+
+/* theme cards: each has its own data-theme, so it shows its own colors */
+.theme-picker {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    gap: 0.8rem;
+}
+
+.theme-card {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.7rem 0.8rem;
+    border: 2px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.theme-card::after {   /* a dot in the theme's accent color */
+    content: "";
+    width: 0.8rem;
+    height: 0.8rem;
+    margin-left: auto;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.theme-card:hover,
+.theme-card[aria-checked="true"] {
+    border-color: var(--accent);
+}
+
+.theme-card[aria-checked="true"] {
+    box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+/* one setting per line: text on the left, switch or slider on the right */
+.setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 2.75rem;
+    cursor: pointer;
+}
+
+.toggle {
+    appearance: none;
+    flex: none;
+    position: relative;
+    width: 3.2rem;
+    height: 1.8rem;
+    margin: 0;
+    border-radius: var(--pill);
+    background: var(--dim);
+    cursor: pointer;
+    transition: background-color 0.2s, box-shadow 0.2s;
+}
+
+.toggle::after {
+    content: "";
+    position: absolute;
+    top: 0.25rem;
+    left: 0.25rem;
+    width: 1.3rem;
+    height: 1.3rem;
+    border-radius: 50%;
+    background: var(--panel);
+    transition: transform 0.3s var(--spring);
+}
+
+.toggle:checked {
+    background: var(--accent);
+}
+
+.toggle:checked::after {
+    transform: translateX(1.4rem);
+    background: var(--on-accent);
+}
+
+.toggle:disabled,
+.slider:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.slider {
+    width: 45%;
+    accent-color: var(--accent);
+    cursor: pointer;
 }
 
 /* the 2FA QR code: the canvas has 6 pixels per square, shown smaller and without blur */

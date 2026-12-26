@@ -21,6 +21,8 @@ import java.util.Optional;
  * </ul>
  * 2FA codes: 5 per password step are limited by PendingLoginService, but whoever knows the password can start again and
  * again. So wrong codes are also counted over all rounds: 10 per user + sender, 120 per user, then waiting as above.
+ * Every place that checks a code needs {@link #tryCode}, also if it checks the password too: a normal login resets the
+ * password counters, so they alone would allow endless guessing of codes.
  *
  * <p>Everything is forgotten a day after the last attempt. Unknown emails are counted like real ones, so the answers
  * don't tell which accounts exist.
@@ -51,7 +53,7 @@ public class LoginThrottle {
         return countAll(pair(email, ip), sender(ip), account(email));
     }
 
-    /** Like {@link #tryAttempt}, for the code step: call it before the code is checked. */
+    /** Like {@link #tryAttempt}, for 2FA codes: call it before the code is checked. */
     public Optional<Duration> tryCode(UserId user, String ip) {
         return countAll(codesFromSender(user, ip), codes(user));
     }

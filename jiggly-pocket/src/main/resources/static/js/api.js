@@ -11,6 +11,7 @@
 const CSRF_COOKIE = "XSRF-TOKEN";
 const CSRF_HEADER = "X-XSRF-TOKEN";
 const LOGIN_PAGE = "/";
+const LOGIN_AGAIN = `${LOGIN_PAGE}?expired=1`;   // a fixed flag; login.js shows a fixed text for it
 
 /** An error answer from the server; `message` is the server's text, `status` the HTTP status (0 = no answer). */
 export class ApiError extends Error {
@@ -55,13 +56,14 @@ async function errorMessage(response) {
 }
 
 export function goToLogin() {
-    window.location.assign(LOGIN_PAGE);
+    window.location.assign(LOGIN_AGAIN);
 }
 
 /**
  * One request to the API.
  * options.json  - a value sent as a JSON body
  * options.form  - a FormData body (multipart upload); the browser sets the Content-Type with the boundary
+ * options.blob  - true: the answer is a file, returned as a Blob
  * options.redirectOn401 - default true; false lets the caller show the 401 message itself (login form)
  */
 async function request(method, path, options = {}) {
@@ -97,8 +99,49 @@ async function request(method, path, options = {}) {
     if (response.status === 204) {
         return null;
     }
+    if (options.blob) {
+        return response.blob();
+    }
     const type = response.headers.get("Content-Type") || "";
     return type.includes("application/json") ? response.json() : null;
+}
+
+/**
+ * Sends a form and calls onProgress(0..1). fetch() can't tell how much was sent, so this is an XMLHttpRequest;
+ * CSRF header, session and errors work as in request().
+ */
+async function upload(path, form, onProgress) {
+    const token = await csrfToken();
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", path);
+        xhr.setRequestHeader("Accept", "application/json");
+        if (token) {
+            xhr.setRequestHeader(CSRF_HEADER, token);
+        }
+        xhr.upload.addEventListener("progress", (event) => {
+            if (event.lengthComputable) {
+                onProgress(event.loaded / event.total);
+            }
+        });
+        xhr.addEventListener("error", () => reject(new ApiError(0, "The server can't be reached. Check your connection and try again.")));
+        xhr.addEventListener("load", async () => {
+            const response = new Response(xhr.status === 204 ? null : xhr.responseText, { status: xhr.status });
+            if (response.ok) {
+                resolve(await response.json());
+                return;
+            }
+            if (response.status === 401) {
+                goToLogin();
+            }
+            reject(new ApiError(response.status, await errorMessage(response)));
+        });
+        xhr.send(form);
+    });
+}
+
+function eventQuery(kind, page) {
+    return new URLSearchParams(kind === "all" ? { page } : { kind, page });
 }
 
 export const api = {
@@ -137,20 +180,56 @@ export const api = {
     disableTwoFactor: (password, code) =>
         request("POST", "/auth/2fa/disable", { json: { password, code }, redirectOn401: false }),
 
+    /** 204; all other logins are ended. `code` only with 2FA on. 401 (wrong password or code) is shown by the page. */
+    changePassword: (currentPassword, newPassword, code) =>
+        request("POST", "/auth/password", { json: { currentPassword, newPassword, code }, redirectOn401: false }),
+
+    /** [{id, browser, system, loggedInAt, lastActiveAt, current}], this login first. The id is not the session id. */
+    listSessions: () => request("GET", "/auth/sessions"),
+    endSession: (id) => request("DELETE", `/auth/sessions/${encodeURIComponent(id)}`),
+    endOtherSessions: () => request("DELETE", "/auth/sessions/others"),
+
+    /**
+     * {events: [{type, browser, system, byAdmin, createdAt}], page, total, totalPages}, newest first; the texts are in
+     * events.js. kind: "ACCOUNT", "FILES" or "all".
+     */
+    listActivity: (kind, page) => request("GET", `/auth/activity?${eventQuery(kind, page)}`),
+
     /** [{id, title, description, createdAt}], newest first. */
     listFiles: () => request("GET", "/files"),
 
-    uploadFile: (file, description) => {
+    /** onProgress(0..1) is called while the bytes are sent. */
+    uploadFile: (file, description, onProgress) => {
         const form = new FormData();
         form.append("file", file);
         if (description) {
             form.append("description", description);
         }
-        return request("POST", "/files/upload", { form });
+        return upload("/files/upload", form, onProgress);
     },
 
     deleteFile: (id) => request("DELETE", `/files/${encodeURIComponent(id)}`),
 
+    /** The bytes of a file, for the preview. */
+    fileContent: (id) => request("GET", `/files/${encodeURIComponent(id)}`, { blob: true }),
+
     /** Downloads are a normal link: the server answers with an attachment, the browser saves it. */
     downloadUrl: (id) => `/files/${encodeURIComponent(id)}`,
+
+    // ---------- admin (role ADMIN with 2FA, everyone else gets 403) ----------
+
+    /** {users, locked, withTwoFactor, files, failedLogins}; failedLogins: the last 24 hours */
+    adminStats: () => request("GET", "/admin/stats"),
+
+    /** {users: [{id, email, role, locked, twoFactorEnabled, createdAt, fileCount}], page, totalPages, totalUsers} */
+    adminUsers: (search, page) => request("GET", `/admin/users?${new URLSearchParams({ search, page })}`),
+
+    /**
+     * {events: [{type, userId, email, browser, system, doneBy, createdAt}], page, total, totalPages}; email is null for
+     * an unknown account, doneBy is the admin's email or null. kind: "FAILED", "ADMIN" or "all".
+     */
+    adminEvents: (kind, page) => request("GET", `/admin/events?${eventQuery(kind, page)}`),
+
+    lockUser: (id) => request("POST", `/admin/users/${encodeURIComponent(id)}/lock`),
+    unlockUser: (id) => request("POST", `/admin/users/${encodeURIComponent(id)}/unlock`),
 };

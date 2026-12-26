@@ -2,7 +2,13 @@
 // Two steps for users with 2FA: 1) email + password, 2) the 6-digit code from the authenticator app.
 // Users without 2FA are logged in after step 1, exactly as before.
 import { api } from "../api.js";
+import { setupPasswordToggles } from "../components/password-toggle.js";
 import { $, hideMessage, setBusy, showMessage } from "../dom.js";
+import { setupViews } from "../router.js";
+import { setupSounds } from "../sound.js";
+import { PUBLIC_VIEWS } from "./public-views.js";
+
+setupSounds();
 
 const FILES_PAGE = "/files.html";
 
@@ -20,15 +26,27 @@ const errorBox = $("#form-error");
 const infoBox = $("#form-info");
 const loginSubmit = $("button[type=submit]", loginForm);
 const codeSubmit = $("button[type=submit]", codeForm);
+const hidePassword = setupPasswordToggles(loginForm);
 
 // coming from the register page: a harmless flag in the URL, never the email or password
 if (new URLSearchParams(window.location.search).get("registered") === "1") {
     showMessage(infoBox, "Account created. You can log in now.", "success");
 }
 
+// api.js sent the user here after a 401: again only a flag, the text is fixed
+if (new URLSearchParams(window.location.search).get("expired") === "1") {
+    showMessage(infoBox, "Please log in. Your session has ended or you weren't logged in.", "success");
+}
+
+setupViews({ own: $("#login-view"), container: $("#view"), views: PUBLIC_VIEWS });
+
 // already logged in (session still valid): go straight to the files
 api.me({ redirectOn401: false })
-    .then(() => window.location.replace(FILES_PAGE))
+    .then(() => {
+        if ($("#view").hidden) {   // the start page and a shared link are for everyone
+            window.location.replace(FILES_PAGE);
+        }
+    })
     .catch(() => {});
 
 function clearMessages() {
@@ -38,6 +56,7 @@ function clearMessages() {
 
 /** Step 2: the password was right, the server now waits for the code. The password is gone from the page. */
 function showCodeStep() {
+    hidePassword();
     loginForm.elements.password.value = "";
     loginForm.hidden = true;
     loginSwitch.hidden = true;

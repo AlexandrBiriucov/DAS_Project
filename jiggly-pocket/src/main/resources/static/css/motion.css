@@ -1,0 +1,162 @@
+/*
+ * How things feel: whatever can be pressed lifts under the mouse and sinks when pressed.
+ * Loaded last on every page. Everything is off with <html data-motion="off"> (js/theme.js, Settings page).
+ */
+:root {
+    --spring: cubic-bezier(0.3, 1.7, 0.5, 1);   /* goes a little too far and comes back */
+}
+
+.btn,
+.tile,
+.icon-btn,
+.nav-item,
+.theme-card {
+    transition: transform 0.22s var(--spring), background-color 0.18s, border-color 0.18s, color 0.18s, box-shadow 0.18s;
+}
+
+.nav-item .icon,
+.tile .icon,
+.dropzone .icon {
+    transition: transform 0.3s var(--spring);
+}
+
+/* ---------- mouse over ---------- */
+
+.btn:enabled:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 0 -1px var(--accent-glow);
+}
+
+.btn--primary:enabled:hover {
+    box-shadow: 0 5px 0 -1px color-mix(in srgb, var(--accent), black 45%);
+}
+
+.btn--danger:enabled:hover {
+    box-shadow: 0 5px 0 -1px var(--danger-bg);
+}
+
+.nav-item:hover {
+    transform: translateX(4px);
+}
+
+.nav-item:hover .icon {
+    transform: scale(1.18) rotate(-6deg);
+}
+
+.tile:enabled:hover,
+.theme-card:hover {
+    transform: translateY(-4px);
+}
+
+.tile:enabled:hover .icon {
+    transform: scale(1.2) rotate(-7deg);
+}
+
+.icon-btn:not(:disabled):hover {
+    transform: scale(1.12);
+}
+
+.icon-btn:hover .icon--download {
+    animation: drop 0.5s;
+}
+
+.icon-btn:hover .icon--trash {
+    animation: shake 0.4s;
+}
+
+.dropzone:hover .icon,
+.dropzone.is-dragover .icon {
+    transform: translateY(-5px) scale(1.1);
+}
+
+.setting:hover .toggle:enabled {
+    box-shadow: 0 0 0 4px var(--accent-glow);
+}
+
+.brand:hover .safe,
+.theme-card:hover .safe,
+.safe.is-jiggling {
+    animation: jiggle 0.65s;
+}
+
+/* ---------- pressed ---------- */
+
+.btn:enabled:active,
+.tile:enabled:active,
+.nav-item:active,
+.theme-card:active {
+    transform: translateY(1px) scale(0.965);
+    box-shadow: none;
+    transition-duration: 0.06s;
+}
+
+.icon-btn:not(:disabled):active {
+    transform: scale(0.88);
+    transition-duration: 0.06s;
+}
+
+/* ---------- waiting, appearing ---------- */
+
+.btn[aria-busy="true"] {
+    animation: pulse 1s ease-in-out infinite;
+}
+
+.alert--error {
+    animation: nudge 0.35s;
+}
+
+.alert--success,
+.auth__panel,
+.dash__main,
+.dash__side {
+    animation: rise 0.3s ease-out;
+}
+
+/* theme change: js/motion.js lets the new colors spread in a circle, the browser's own cross-fade is off */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+@keyframes jiggle {
+    20% { transform: rotate(-9deg) scale(1.08, 0.94); }
+    40% { transform: rotate(7deg) scale(0.95, 1.06); }
+    60% { transform: rotate(-4deg) scale(1.03, 0.98); }
+    80% { transform: rotate(2deg); }
+}
+
+@keyframes drop {
+    45% { transform: translateY(4px); }
+}
+
+@keyframes shake {
+    25% { transform: rotate(-12deg); }
+    60% { transform: rotate(10deg); }
+}
+
+@keyframes nudge {
+    25% { transform: translateX(-6px); }
+    50% { transform: translateX(5px); }
+    75% { transform: translateX(-3px); }
+}
+
+@keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+}
+
+@keyframes pulse {
+    50% { opacity: 0.8; }
+}
+
+/* ---------- animations off: colors still change on hover, nothing moves ---------- */
+
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::after {
+    animation: none !important;
+    transition: none !important;
+}
+
+:root[data-motion="off"] :is(.btn, .tile, .icon-btn, .nav-item, .theme-card, .icon) {
+    transform: none !important;
+}

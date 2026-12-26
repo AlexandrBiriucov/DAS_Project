@@ -133,7 +133,8 @@ public class TwoFactorController {
                                         HttpServletRequest httpRequest) {
         // the same counters as at the login; a wrong code counts too, the answer doesn't say which one was wrong
         var email = userService.emailOf(user.userId());
-        var wait = loginThrottle.tryAttempt(email, httpRequest.getRemoteAddr());
+        var ip = httpRequest.getRemoteAddr();
+        var wait = loginThrottle.tryAttempt(email, ip).or(() -> loginThrottle.tryCode(user.userId(), ip));
         if (wait.isPresent()) {
             return AuthController.tooManyAttempts(wait.get());
         }
@@ -143,7 +144,8 @@ public class TwoFactorController {
             auditTrail.add(AuditEventType.TWO_FACTOR_DISABLE_FAILED, user.userId(), httpRequest);
             throw e;   // the answer comes from GlobalExceptionHandler
         }
-        loginThrottle.passwordWasCorrect(email, httpRequest.getRemoteAddr());
+        loginThrottle.passwordWasCorrect(email, ip);
+        loginThrottle.codeWasCorrect(user.userId(), ip);
         userSessions.endOthers(user.userId(), httpRequest);
         auditTrail.add(AuditEventType.TWO_FACTOR_DISABLED, user.userId(), httpRequest);
         return ResponseEntity.noContent().build();

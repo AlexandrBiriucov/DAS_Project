@@ -43,6 +43,19 @@ export function el(tag, options = {}, ...children) {
     return node;
 }
 
+const SVG = "http://www.w3.org/2000/svg";
+
+/** The logo. Unlike an <img> it takes the colors of the theme around it (--safe-* in css/base.css). */
+export function safeLogo() {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "safe");
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS(SVG, "use");
+    use.setAttribute("href", "/img/logo.svg#safe");
+    svg.append(use);
+    return svg;
+}
+
 /** document.querySelector that fails loudly when the page and the script disagree. */
 export function $(selector, root = document) {
     const node = root.querySelector(selector);
@@ -71,6 +84,7 @@ export function hideMessage(box) {
 
 /** Disables a button while a request runs and shows a short "busy" label. */
 export function setBusy(button, busy, busyText = "Please wait…") {
+    button.setAttribute("aria-busy", String(busy));
     if (busy) {
         button.dataset.label = button.textContent;
         button.textContent = busyText;

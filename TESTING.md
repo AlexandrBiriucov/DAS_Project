@@ -84,7 +84,7 @@ Then log in as admin and turn on 2FA (Settings) right away: until then the admin
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 182, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 326, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -99,6 +99,15 @@ fresh Linux machine (Docker is already there for Testcontainers). Nothing change
 | yellow circle | running (about 1-2 minutes) | wait |
 | green check | build and all tests passed | nothing |
 | red cross | build or a test failed | open the run → `build-and-test` → the red step shows the error; the full reports are at the bottom of the run page under **Artifacts** → `test-reports` (kept 7 days) |
+
+The first step, **Check the JavaScript of the pages** (`.github/scripts/check-javascript.mjs`), takes a second: it finds files
+that a browser couldn't even start (syntax errors, a name declared twice, an import that doesn't exist). It doesn't click
+through the pages, so still open every page after a change. The same on your PC (Docker instead of installing Node.js):
+
+```powershell
+docker run --rm -v "${PWD}:/w:ro" -w /w node:24-alpine node --no-warnings --experimental-vm-modules .github/scripts/check-javascript.mjs
+```
+Expected: `38 files checked, 0 with problems` (the number grows).
 
 No run at all after a push: the file must be in `.github/workflows/`, GitHub ignores workflow files anywhere else.
 
@@ -519,13 +528,10 @@ Then, as Alice: the next click or reload leads to the login page. Correct passwo
 password → `Invalid credentials` like for everyone. After `/unlock` she can log in again (the old session stays ended)
 and her files are still there.
 
-Security events of all accounts, as admin: log in once with a wrong password in another browser, then
-
-```js
-console.table((await (await fetch('/admin/events')).json()).events)
-```
-Newest first, 20 per page (`?page=1`). Only failed or refused attempts and what admins did (`doneBy`): normal logins and
-logouts of other people are not shown. No `email`: a failed login with an unknown email. As a normal user → 403.
+Security events of all accounts, as admin: log in once with a wrong password in another browser, then menu **Security log**.
+Only failed or refused attempts and what admins did: normal logins, logouts and file actions of other people are not shown.
+"Unknown account": a failed login with an email that isn't registered. An admin without 2FA sees the text of the server with
+a link to Settings. As a normal user `(await fetch('/admin/events')).status` → 403.
 
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
@@ -540,16 +546,28 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 #### Using the web UI
 1. `https://localhost/` → **Create one** → email + password (8–128 characters, twice) → **Create account**.
    You land on the login page with "Account created".
+   Every password field (login, register, turning 2FA off) has a **Show** button: it shows the typed password as text,
+   **Hide** turns it back into dots. Sending the form always turns it back into dots first.
 2. Log in → **My files** page. A user with 2FA on (turned on in **Settings**, see step 5)
    gets a second form after the password, **Enter code**: type the 6 digits from the authenticator app → **Verify**.
    **Back to password** returns to the first form.
    Then: **My files** page: menu on the left with your email at the bottom (from `GET /auth/me`), upload and security cards on the right.
-3. **Add a file**: choose or drop a PNG/JPG/GIF/PDF/TXT (max 10 MB), optional description (max 500, one line) → **Upload**.
+3. **Add files**: choose or drop one or more PNG/JPG/GIF/PDF/TXT (max 10 MB each), optional description (max 500, one line, the same for all) → **Upload**.
+   Every file has its own progress line; a refused file shows the server's reason, the others are still uploaded.
    The list refreshes, newest first, with an icon per file type, title, description and date.
-   **Search** filters by name and description; a click on a **file type** tile shows only that type, a second click shows all.
+   **Search** filters by name and description; a click on a **file type** tile shows only that type; several can be on, a second click turns one off.
+   **Sort** (above the list, right): Newest first (default), Oldest first, Name A–Z, Name Z–A. Sorting happens in the
+   browser on the list that is already loaded (no request to the server); names compare like people expect
+   (`a2.txt` before `a10.txt`, upper and lower case the same). After a page reload it is "Newest first" again.
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
-   The **trash** icon asks for confirmation, then removes the row and the encrypted file.
-5. **Settings** (menu): your email; **Light theme / Dark theme** switches the colors (kept in this browser, cookie `theme`);
+   A click on the **name** shows images and text in a window. **...** → **Delete** (or tick several files → **Delete**)
+   asks for confirmation, then removes the rows and the encrypted files for good.
+   **Planned features** (folders, favourites, rename, sharing, trash, storage, delete account) are hidden until their server
+   part exists: `js/features.js`. To see their screens with sample data, set the switch to `true` there and refresh (don't
+   commit that). `allScreens: true` also shows a page with every screen. An admin lands on the real **Users** page.
+5. **Settings** (menu): your email; **Appearance**: six themes, the new colors spread from the clicked card (kept in this browser, cookie `theme`);
+   **Sound and motion**: sounds, sound on hover (off at first), volume, animations (cookies `sound`, `hover`, `volume`, `motion`).
+   **Sound on / Sound off** in the menu does the same on every page. The first sound comes with the first click (browser rule).
    **Two-factor authentication**:
    - off → **Turn on** → the page shows a **QR code**: scan it with the authenticator app (or, if you can't scan,
      choose "Enter a setup key" in the app and type the key shown below it, 32 characters in blocks of 4, "Time based")
@@ -570,16 +588,23 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 | No CSP errors | F12 → Console on every page | no "Content Security Policy" messages |
 | Pages without login | log out, open `/files.html` | redirected to the login page; `/files` and `/auth/me` answer 401 |
 | Nothing stored in the browser | F12 → Application → Local/Session Storage | empty; the session cookie is HttpOnly (JS can't read it) |
-| Session cookie hidden from JS | F12 → Console: `document.cookie` | only `theme` and `XSRF-TOKEN`, never `JSESSIONID` |
+| Session cookie hidden from JS | F12 → Console: `document.cookie` | only `XSRF-TOKEN` and the display choices (`theme`, `motion`, `sound`, `hover`, `volume`), never `JSESSIONID` |
 | HTML in the email (5.8) | register `"<img src=x onerror=alert(1)>"@x58.com` with curl or Postman (the server accepts quoted emails, see Known limitations), log in with F12 → Console: `(await import('/js/api.js')).api.login('"<img src=x onerror=alert(1)>"@x58.com','password123')` (the login form's email field refuses quotes), open `/files.html` | the email in the menu is shown as text |
 | CSP as second layer (5.8) | F12 → Console on `/files.html`: `const d=document.createElement('div');d.innerHTML='<img src=/x onerror=alert(1)>';document.body.append(d)` (the unsafe way, on purpose) | **no alert**; the Console shows a CSP error "Refused to execute inline event handler": even if HTML slipped in, its code would not run |
 | Back after logout (5.8) | log in, open My files, **Log out**, press the browser's **Back** button | the login page again, never the old file list (pages are `no-store`, so the browser reloads them, gets 401, goes to login) |
+| Shown password goes back to dots (UX.1) | type a password, click **Show**, then submit (a wrong password is fine) | the field is a password field again (dots, button says **Show**) before anything is sent; on login the field is also emptied |
+| Edited display cookies are harmless (UX.5) | F12 → Console: `document.cookie='theme=<b>x; Path=/'; document.cookie='volume=abc; Path=/'`, reload | default colors, normal volume, no error; the value is never shown on the page |
+| No sound or motion when off (UX.5) | Settings: turn off **Sounds** and **Animations**, click around, reload | silent, nothing moves, still off after the reload |
+| Preview never runs a file (UX.6) | upload a `.txt` with `<script>alert(1)</script>`, click its name | the text is shown, no alert |
+| Sample features send nothing (UX.6) | switch `folders`, `rename` and `sharing` on in `js/features.js`, F12 → Network, create a folder, rename and share a file | no request at all |
+| Session ended (UX.6) | log out in a second tab, reload `/files.html` in the first | login page with "Please log in. Your session has ended ..." |
+| Sort does not ask the server (UX.1) | F12 → Network on `/files.html`, change **Sort** | no new request; the list is reordered |
 | Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |
 
 #### Frontend code layout (see CLAUDE.md, Phase 5)
-`index.html` (login), `register.html`, `files.html`, `settings.html`; `css/base.css` (theme variables), `css/components.css`,
-`css/dashboard.css` (frame of the logged-in pages); `js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
-`js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list, QR code), `js/file-types.js`, `js/lib/qrcodegen.js` (QR Code generator, Project Nayuki, MIT, see its header); icons in `img/*.svg`.
+`index.html` (login), `register.html`, `files.html`, `settings.html`; `css/base.css` (themes: all colors), `css/components.css`,
+`css/dashboard.css` (frame of the logged-in pages), `css/views.css` (screens, windows, menus), `css/motion.css` (hover, press and appear effects); `js/router.js` (screens after `#`), `js/demo.js` (sample data); `js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
+`js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list, QR code, password "Show" button, theme cards, sound and motion settings), `js/sound.js`, `js/motion.js`, `js/prefs.js` (display cookies), `js/file-types.js`, `js/file-sort.js` (sort orders), `js/lib/qrcodegen.js` (QR Code generator, Project Nayuki, MIT, see its header); icons in `img/*.svg`.
 
 Only GET on an explicit list is public (`SecurityConfig.PUBLIC_STATIC_FILES`): `/`, `/index.html`,
 `/register.html`, `/files.html`, `/settings.html`, `/css/*.css`, `/js/*.js`, `/js/pages/*.js`, `/js/components/*.js`, `/js/lib/*.js`, `/img/*.svg`.
@@ -634,14 +659,10 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select e.created_at, u
 The emails come from `users`; the log itself holds only ids. An empty account: failed login with an unknown email.
 `done_by` is filled only if an admin did it.
 
-Recent activity: the same log, but only the user's own events (no page yet, log in and use F12 → Console):
-
-```js
-const a = await (await fetch('/auth/activity?page=0')).json();
-console.table(a.events); a.total + ' events, ' + a.totalPages + ' pages'
-```
-Newest first, 20 per page. `byAdmin` is true if an admin did it (e.g. locked the account); it never says which admin.
-`?page=-1` → 400 "Page must not be negative", after logging out → 401. Log in as somebody else → only their events.
+Recent activity: the same log, but only the user's own events: menu **Recent**. Upload, open and delete a file, type a wrong
+password once at the login: each is a new line, newest first, 20 per page. The tabs show only logins and security, or only
+files (never a file name). "By an admin" if an admin did it; it never says which admin. In the console
+`(await fetch('/auth/activity?kind=FILES')).json()`; `?page=-1` → 400 "Page must not be negative", after logging out → 401. Log in as somebody else → only their events.
 
 Time limits: 30 minutes without a request, 12 hours in any case. To see the 12 hours without waiting, log in as Alice
 and make her login older, then reload the page → login page:
@@ -651,27 +672,18 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "update spring_session 
 ```
 For the 30 minutes: the same with `last_access_time = last_access_time - 31*60*1000`.
 
-Where am I logged in: log in as the same user in two browsers, then in one of them (F12 → Console):
-
-```js
-console.table(await (await fetch('/auth/sessions')).json(), ['browser', 'system', 'lastActiveAt', 'current'])
-const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
-(await fetch('/auth/sessions/others', {method: 'DELETE', headers: {'X-XSRF-TOKEN': token}})).status   // 204
-```
-Reload the other browser → login page. One login only: `DELETE /auth/sessions/<id from the list>`.
+Where am I logged in: log in as the same user in two browsers (or devices), then in one of them open **Settings** →
+"Where you're logged in". **Log out** next to the other one, then reload the other browser → login page. "Log out all
+others" ends all of them at once. The server only guesses browser and system; there is no IP address on purpose.
 
 Turning 2FA on or off (Settings) does the same automatically: logged in with two browsers, turn on 2FA in one → the other
 one is logged out and needs a code from now on.
 
-Change the password (no page yet, F12 → Console; type your own passwords, they are only sent to our server):
+Change the password: **Settings** → "Change password". Wrong current password → "Current password is wrong", the same
+password again → "The new password must be different", 5 wrong ones → "Too many attempts" (admins need 16 characters).
+Other browsers of this user are logged out, the old password doesn't work any more. With 2FA on, the window also asks for a
+code; a wrong or already used one → "Current password or code is wrong" (it doesn't say which).
 
-```js
-const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
-(await fetch('/auth/password', {method: 'POST', headers: {'X-XSRF-TOKEN': token, 'Content-Type': 'application/json'},
-  body: JSON.stringify({currentPassword: 'OLD', newPassword: 'NEW'})})).status   // 204
-```
-Wrong current password → 401, too short → 400 (admins need 16 characters). Other browsers of this user are logged out,
-the old password doesn't work any more.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
 From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).
@@ -789,7 +801,7 @@ uses **8090**: ZAP → Tools → Options → Network → Local Servers/Proxies �
 2. ZAP → **Manual Explore** → URL `http://localhost:8080/` → browser Chrome or Firefox → **Launch Browser**.
    This browser already goes through ZAP.
 3. In that browser, use every page once: register → log in → upload a file (with a description) → search, click a
-   file type tile → download → delete → **Settings**: switch the theme, **Turn on** 2FA (scan, confirm), log out,
+   file type tile → download → delete → **Settings**: choose another theme, **Turn on** 2FA (scan, confirm), log out,
    log in with a code, **Turn off** 2FA → log out. ZAP now knows all pages and API calls (Sites tree on the left).
 4. Passive results: the **Alerts** tab (filled while browsing, nothing is attacked yet).
 5. Active scan: right-click `http://localhost:8080` in the Sites tree → **Attack → Active Scan** → Start.
