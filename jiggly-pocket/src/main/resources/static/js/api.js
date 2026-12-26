@@ -208,6 +208,12 @@ export const api = {
         return upload("/files/upload", form, onProgress);
     },
 
+    /** 204. `name` without the ending, the server keeps the old one. 400 with a text for the user. */
+    renameFile: (id, name) => request("PUT", `/files/${encodeURIComponent(id)}/name`, { json: { name } }),
+
+    /** 204. Sets the star (true) or removes it (false). */
+    setFavourite: (id, favourite) => request("PUT", `/files/${encodeURIComponent(id)}/favourite`, { json: { favourite } }),
+
     deleteFile: (id) => request("DELETE", `/files/${encodeURIComponent(id)}`),
 
     /** The bytes of a file, for the preview. */

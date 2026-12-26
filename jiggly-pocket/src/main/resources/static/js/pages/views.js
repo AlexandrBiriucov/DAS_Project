@@ -3,7 +3,7 @@
 import { api } from "../api.js";
 import { confirmDialog } from "../components/dialog.js";
 import { openPreview } from "../components/preview.js";
-import { sampleToast } from "../components/toast.js";
+import { sampleToast, toast } from "../components/toast.js";
 import { alertBox, button, card, chip, fileIcon, icon, iconButton, list, numberTile, pageHead, pager, plainIcon, row, tabs } from "../components/ui.js";
 import { demo } from "../demo.js";
 import { clear, el, formatDate } from "../dom.js";
@@ -66,7 +66,7 @@ async function renderHome(main, me) {
     main.append(
         el("div", { class: "number-tiles" },
             numberTile(files.length === 1 ? "file" : "files", files.length, "files"),
-            FEATURES.favourites && numberTile("favourites (sample)", files.filter((file) => file.starred).length, "star"),
+            FEATURES.favourites && numberTile("favourites", files.filter((file) => file.favourite).length, "star"),
             FEATURES.sharing && numberTile("shared with you (sample)", shared.length, "share"),
             numberTile("two-factor login", me.twoFactorEnabled ? "On" : "Off", "phone")),
         el("div", { class: "columns" },
@@ -110,24 +110,27 @@ async function renderShared(main) {
     await draw();
 }
 
-// ---------- favourites: real files, the star itself is only kept in this tab ----------
+// ---------- favourites ----------
 
 async function renderFavourites(main) {
-    main.append(pageHead("Favourites", { sample: true, note: "Files with a star in My files. Until the server can store them, they are gone after a reload." }));
     const box = el("div", {});
-    main.append(box);
-    const files = await loadFiles(main);
-    function draw() {
-        const starred = files.map(demo.withExtras).filter((file) => file.starred);
-        clear(box);
-        box.append(list(starred.map((file) => fileRow(file, starred, iconButton("star-on", `Remove ${file.title} from favourites`, {
+    main.append(pageHead("Favourites", { note: "Files with a star in My files. There they are always at the top." }), box);
+
+    async function draw() {
+        const problem = el("div", {});
+        const starred = (await loadFiles(problem)).filter((file) => file.favourite);
+        box.replaceChildren(problem, list(starred.map((file) => fileRow(file, starred, iconButton("star-on", `Remove ${file.title} from favourites`, {
             pressed: true, onClick: async () => {
-                await demo.setStarred(file.id, false);
-                draw();
+                try {
+                    await api.setFavourite(file.id, false);
+                } catch (error) {
+                    toast(error.message, "error");
+                }
+                await draw();
             },
         }))), "No favourites yet. Click a star in My files."));
     }
-    draw();
+    await draw();
 }
 
 // ---------- recent ----------
@@ -215,9 +218,9 @@ const SCREENS = [
     ]],
     ["Files", [
         ["Home", "/files.html#home", PARTLY, "Files, 2FA and activity are real, sharing is not"],
-        ["My files", "/files.html", PARTLY, "Upload, preview, search, download and delete are real. Folders, stars, renaming and sharing are not"],
+        ["My files", "/files.html", PARTLY, "Upload, preview, search, download and delete are real. Stars and renaming too. Folders and sharing are not"],
         ["Shared", "/files.html#shared", SAMPLE, "Shared with me and by me"],
-        ["Favourites", "/files.html#favourites", SAMPLE, "Files with a star"],
+        ["Favourites", "/files.html#favourites", WORKS, "Files with a star"],
         ["Recent", "/files.html#recent", WORKS, "Logins, security and file actions"],
         ["Trash", "/files.html#trash", SAMPLE, "Restore or delete for good"],
     ]],

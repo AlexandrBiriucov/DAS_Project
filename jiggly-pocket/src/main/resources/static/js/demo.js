@@ -1,7 +1,7 @@
 // SAMPLE DATA for screens whose backend doesn't exist yet. Nothing here talks to the server and nothing is saved:
 // it lives in this tab and is gone after a reload. Everything on screen that comes from here carries sampleBadge().
 //
-// The names, folders and stars are never sent anywhere. To connect a feature: add its request to js/api.js with the same name and result, use `api` instead of `demo`
+// The folders are never sent anywhere. To connect a feature: add its request to js/api.js with the same name and result, use `api` instead of `demo`
 // in the page, delete it here. When this file is empty, delete it.
 
 const MINUTE = 60_000;
@@ -12,12 +12,10 @@ const answer = (value) => Promise.resolve(structuredClone(value));   // like a s
 
 let nextId = 100;
 
-// ---------- files: folders, favourites, names, sharing (kept by the id of a real file) ----------
+// ---------- files: folders, sharing (kept by the id of a real file) ----------
 
 const folders = [{ id: "f1", name: "Documents" }, { id: "f2", name: "University" }, { id: "f3", name: "Photos" }];
 const folderOf = new Map();
-const names = new Map();
-const starred = new Set();
 const shares = new Map();   // file id → { people: [email], link: null | {expires, password, limit} }
 
 const sharedWithMe = [
@@ -44,12 +42,10 @@ function removeFrom(list, id) {
 }
 
 export const demo = {
-    /** A real file from the server plus what only exists here: name, folder, star, sharing. */
+    /** A real file from the server plus what only exists here: folder, sharing. */
     withExtras: (file) => ({
         ...file,
-        title: names.get(file.id) ?? file.title,
         folder: folderOf.get(file.id) ?? null,
-        starred: starred.has(file.id),
         sharedCount: (shares.get(file.id)?.people.length ?? 0) + (shares.get(file.id)?.link ? 1 : 0),
     }),
 
@@ -60,14 +56,6 @@ export const demo = {
     },
     moveFiles: (fileIds, folderId) => {
         fileIds.forEach((id) => (folderId ? folderOf.set(id, folderId) : folderOf.delete(id)));
-        return answer(null);
-    },
-    renameFile: (id, name) => {
-        names.set(id, name);
-        return answer(null);
-    },
-    setStarred: (id, on) => {
-        starred[on ? "add" : "delete"](id);
         return answer(null);
     },
 

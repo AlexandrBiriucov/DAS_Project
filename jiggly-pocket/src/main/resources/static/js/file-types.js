@@ -16,3 +16,9 @@ export function fileTypeOf(fileName) {
     const extension = dot < 0 ? "" : fileName.slice(dot + 1).toLowerCase();
     return FILE_TYPES.find((type) => type.extensions.includes(extension)) || OTHER_TYPE;
 }
+
+/** "photo.png" → ["photo", ".png"], "README" → ["README", ""]. The same rule as FileName.java on the server. */
+export function splitName(fileName) {
+    const ending = fileName.match(/\.[A-Za-z0-9]{1,10}$/)?.[0] ?? "";
+    return [fileName.slice(0, fileName.length - ending.length), ending];
+}

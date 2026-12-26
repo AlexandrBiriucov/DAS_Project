@@ -4,8 +4,8 @@
 // A feature is finished → set it to true. To look at the screens while building: set it to true, but don't commit that.
 // This is no protection: everybody can read and change it in the browser. What counts is what the server allows.
 export const FEATURES = {
-    rename: false,
-    favourites: false,
+    rename: true,
+    favourites: true,
     folders: false,
     trash: false,
     storage: false,

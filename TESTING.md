@@ -342,7 +342,8 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 
 ### Star a file (`PUT /files/{id}/favourite`)
 
-The page follows in RF.5. Until then: log in in the browser, upload a file, F12 → Console:
+On the page: click the star of a file in **My files**: it moves to the top, also after a reload, and is listed under
+**Favourites**. The same by hand (F12 → Console):
 
 ```js
 const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
@@ -355,7 +356,8 @@ The same with `favourite: false` removes it. With the id of somebody else's file
 
 ### Rename a file (`PUT /files/{id}/name`)
 
-With `token` and `id` from above; the ending is never sent, the server keeps the old one:
+On the page: **...** → **Rename**. Only the name can be typed, the ending is shown behind the field. A name like `a/b` → the
+server's text in the window. The same by hand, with `token` and `id` from above; the server keeps the old ending:
 
 ```js
 (await fetch(`/files/${id}/name`, {method: 'PUT', headers: {'X-XSRF-TOKEN': token, 'Content-Type': 'application/json'},
@@ -586,7 +588,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
    A click on the **name** shows images and text in a window. **...** → **Delete** (or tick several files → **Delete**)
    asks for confirmation, then removes the rows and the encrypted files for good.
-   **Planned features** (folders, favourites, rename, sharing, trash, storage, delete account) are hidden until their server
+   **Planned features** (folders, sharing, trash, storage, delete account) are hidden until their server
    part exists: `js/features.js`. To see their screens with sample data, set the switch to `true` there and refresh (don't
    commit that). `allScreens: true` also shows a page with every screen. An admin lands on the real **Users** page.
 5. **Settings** (menu): your email; **Appearance**: six themes, the new colors spread from the clicked card (kept in this browser, cookie `theme`);
@@ -620,7 +622,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 | Edited display cookies are harmless (UX.5) | F12 → Console: `document.cookie='theme=<b>x; Path=/'; document.cookie='volume=abc; Path=/'`, reload | default colors, normal volume, no error; the value is never shown on the page |
 | No sound or motion when off (UX.5) | Settings: turn off **Sounds** and **Animations**, click around, reload | silent, nothing moves, still off after the reload |
 | Preview never runs a file (UX.6) | upload a `.txt` with `<script>alert(1)</script>`, click its name | the text is shown, no alert |
-| Sample features send nothing (UX.6) | switch `folders`, `rename` and `sharing` on in `js/features.js`, F12 → Network, create a folder, rename and share a file | no request at all |
+| Sample features send nothing (UX.6) | switch `folders` and `sharing` on in `js/features.js`, F12 → Network, create a folder and share a file | no request at all |
 | Session ended (UX.6) | log out in a second tab, reload `/files.html` in the first | login page with "Please log in. Your session has ended ..." |
 | Sort does not ask the server (UX.1) | F12 → Network on `/files.html`, change **Sort** | no new request; the list is reordered |
 | Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |
@@ -789,7 +791,7 @@ Run the folders top to bottom (Postman has one cookie jar, so one session at a t
 | Folder | Requests | Expected |
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
-| 2. Alice: files | Upload file (pick a file in Body) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt`/`favourite` |
+| 2. Alice: files | Upload file (pick a file in Body) → Star the file (204) → Rename the file (204) → a refused name (400) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt`/`favourite` |
 | 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401, 401 | as in each request's name |
 | 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
 | 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
