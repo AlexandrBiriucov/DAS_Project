@@ -1,7 +1,10 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
+import com.faf.jiggly.pocket.domain.model.Role;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
@@ -28,8 +31,11 @@ public class UserJpaEntity implements Persistable<UUID> {
     @Column(name = "email", nullable = false, length = 254, unique = true)
     private String email;
 
-    /** BCrypt hash, never the password itself. */
-    @Column(name = "password_hash", nullable = false, length = 100)
+    /**
+     * BCrypt hash, never the password itself. Not updatable for the same reason as {@link #locked}: saving an old copy
+     * must never bring back an old password. It has its own UPDATE.
+     */
+    @Column(name = "password_hash", nullable = false, length = 100, updatable = false)
     private String passwordHash;
 
     /** Active TOTP secret, AES-256-GCM encrypted, Base64. Null when 2FA was never confirmed. */
@@ -48,6 +54,20 @@ public class UserJpaEntity implements Persistable<UUID> {
     @Column(name = "totp_last_step")
     private Long totpLastStep;
 
+    /**
+     * Stored by name ("USER", "ADMIN"). Set once, when the row is created: not updatable, see {@link #locked}.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "role", nullable = false, length = 20, updatable = false)
+    private Role role;
+
+    /**
+     * An admin locked the account. Not updatable on purpose: saving an entity (e.g. for a 2FA change) writes the
+     * whole row, and with an old copy that would undo a lock set in the meantime. Locking gets its own UPDATE.
+     */
+    @Column(name = "locked", nullable = false, updatable = false)
+    private boolean locked;
+
     /** Filled by the database ({@code default now()}); the app never writes it. */
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
@@ -65,7 +85,8 @@ public class UserJpaEntity implements Persistable<UUID> {
     }
 
     static UserJpaEntity newUser(UUID id, String email, String passwordHash,
-                                 String totpSecret, boolean totpEnabled, String totpPendingSecret, Long totpLastStep) {
+                                 String totpSecret, boolean totpEnabled, String totpPendingSecret, Long totpLastStep,
+                                 Role role, boolean locked) {
         var entity = new UserJpaEntity();
         entity.id = id;
         entity.email = email;
@@ -74,6 +95,8 @@ public class UserJpaEntity implements Persistable<UUID> {
         entity.totpEnabled = totpEnabled;
         entity.totpPendingSecret = totpPendingSecret;
         entity.totpLastStep = totpLastStep;
+        entity.role = role;
+        entity.locked = locked;
         entity.newEntity = true;
         return entity;
     }
@@ -124,6 +147,14 @@ public class UserJpaEntity implements Persistable<UUID> {
 
     public Long getTotpLastStep() {
         return totpLastStep;
+    }
+
+    public Role getRole() {
+        return role;
+    }
+
+    public boolean isLocked() {
+        return locked;
     }
 
     public Instant getCreatedAt() {

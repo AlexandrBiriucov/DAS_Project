@@ -1,5 +1,7 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
+import com.faf.jiggly.pocket.domain.model.UserId;
+import com.faf.jiggly.pocket.domain.usecase.PendingLoginService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -8,11 +10,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.stereotype.Component;
-import org.springframework.web.util.WebUtils;
 
-import java.time.Clock;
-import java.time.Duration;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The two ways a session can come out of a successful password check:
@@ -27,19 +27,25 @@ import java.util.Optional;
 @Component
 public class SessionLogin {
 
-    /** How long a pending 2FA login is valid. */
-    static final Duration PENDING_LIFETIME = Duration.ofMinutes(5);
+    /** Session attribute: the id of the pending login. Everything else about it is in the database. */
+    private static final String PENDING_LOGIN = "jiggly.pendingLogin";
+
+    private static final String TWO_FACTOR_PASSED = "jiggly.twoFactorPassed";
+
+    /** Session attributes: names from {@link Device}. */
+    static final String BROWSER = "jiggly.browser";
+    static final String SYSTEM = "jiggly.system";
 
     private final SecurityContextRepository securityContextRepository;
     private final CsrfTokenRepository csrfTokenRepository;
-    private final Clock clock;
+    private final PendingLoginService pendingLoginService;
 
     public SessionLogin(SecurityContextRepository securityContextRepository,
                         CsrfTokenRepository csrfTokenRepository,
-                        Clock clock) {
+                        PendingLoginService pendingLoginService) {
         this.securityContextRepository = securityContextRepository;
         this.csrfTokenRepository = csrfTokenRepository;
-        this.clock = clock;
+        this.pendingLoginService = pendingLoginService;
     }
 
     /** Full login: new session with the user in the security context, new CSRF token. */
@@ -48,64 +54,45 @@ public class SessionLogin {
 
         var principal = new AuthenticatedUser(userId);
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, AuthorityUtils.createAuthorityList("ROLE_USER"));
+                principal, null, AuthorityUtils.NO_AUTHORITIES);   // rights are added per request: CurrentRoleFilter
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, request, response);   // stored in the new session
 
+        var device = Device.from(request.getHeader("User-Agent"));   // for the user's list of logins (UserSessions)
+        var session = request.getSession();
+        session.setAttribute(BROWSER, device.browser());
+        session.setAttribute(SYSTEM, device.system());
+
         rotateCsrfToken(request, response);
     }
 
-    /** Password OK, 2FA on: new session that holds only the pending marker. The security context stays empty. */
+    /** Password OK, 2FA on: new session that holds only the id of the pending login. The security context stays empty. */
     public void startPendingTwoFactor(String userId, HttpServletRequest request, HttpServletResponse response) {
         startNewSession(request);
         SecurityContextHolder.clearContext();
-        request.getSession(true).setAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE,
-                new PendingTwoFactorLogin(userId, 0, clock.instant().plus(PENDING_LIFETIME)));
+        request.getSession(true).setAttribute(PENDING_LOGIN, pendingLoginService.start(UserId.fromString(userId)));
         rotateCsrfToken(request, response);
     }
 
     /**
-     * The still-valid pending marker of this session. An expired marker is removed and treated as missing.
-     * Callers that also change the marker must hold {@link #lock} for the whole check-and-update.
+     * The id of this session's pending 2FA login, if the password step happened here. Whether it is still valid
+     * (5 minutes, 5 attempts) is known only by PendingLoginService.
      */
-    public Optional<PendingTwoFactorLogin> pendingTwoFactor(HttpServletRequest request) {
+    public Optional<UUID> pendingTwoFactor(HttpServletRequest request) {
         var session = request.getSession(false);
-        if (session == null) {
-            return Optional.empty();
-        }
-        var pending = (PendingTwoFactorLogin) session.getAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);
-        if (pending != null && !clock.instant().isBefore(pending.expiresAt())) {
-            session.removeAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);   // expired: log in again
-            return Optional.empty();
-        }
-        return Optional.ofNullable(pending);
+        return session == null ? Optional.empty() : Optional.ofNullable((UUID) session.getAttribute(PENDING_LOGIN));
     }
 
-    /**
-     * Counts a wrong code. At the limit the marker is removed, so the next try needs the password again.
-     * Returns true if the marker was removed.
-     */
-    public boolean recordFailedAttempt(HttpServletRequest request, PendingTwoFactorLogin pending) {
-        var session = request.getSession(false);
-        var updated = pending.withFailedAttempt();
-        if (updated.noAttemptsLeft()) {
-            session.removeAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE);
-            return true;
-        }
-        session.setAttribute(PendingTwoFactorLogin.SESSION_ATTRIBUTE, updated);
-        return false;
+    /** The user entered a correct 2FA code in this session (at login, or when turning 2FA on). */
+    public void markTwoFactorPassed(HttpServletRequest request) {
+        request.getSession(true).setAttribute(TWO_FACTOR_PASSED, true);
     }
 
-    /**
-     * One lock per session for "read marker, check code, update marker". Without it, 100 parallel requests in
-     * one session would all read "0 wrong attempts" and get 100 guesses instead of 5.
-     * Null when there is no session (nothing to protect).
-     */
-    public Object lock(HttpServletRequest request) {
+    static boolean twoFactorPassed(HttpServletRequest request) {
         var session = request.getSession(false);
-        return session == null ? null : WebUtils.getSessionMutex(session);
+        return session != null && Boolean.TRUE.equals(session.getAttribute(TWO_FACTOR_PASSED));
     }
 
     /** Session fixation: throw away any session from before (and everything in it), start a fresh one. */

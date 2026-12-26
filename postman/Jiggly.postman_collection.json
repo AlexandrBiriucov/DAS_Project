@@ -20,7 +20,7 @@
   "variable": [
     {
       "key": "base",
-      "value": "http://localhost:8081"
+      "value": "https://localhost"
     },
     {
       "key": "aliceEmail",
@@ -190,7 +190,7 @@
                 "me"
               ]
             },
-            "description": "Returns the logged-in user's own id, email and twoFactorEnabled. Never the password hash or the 2FA secret."
+            "description": "Returns the logged-in user's own id, email, role and twoFactorEnabled. Never the password hash or the 2FA secret."
           },
           "event": [
             {
@@ -199,7 +199,280 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Only id, email and twoFactorEnabled', () => pm.expect(Object.keys(pm.response.json()).sort()).to.eql(['email', 'id', 'twoFactorEnabled']));"
+                  "pm.test('Only id, email, role and twoFactorEnabled', () => pm.expect(Object.keys(pm.response.json()).sort()).to.eql(['email', 'id', 'role', 'twoFactorEnabled']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My logins",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/sessions",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "sessions"
+              ]
+            },
+            "description": "Where Alice is logged in: browser, system, times. The id is not the session id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Exactly one is the current login', () => pm.expect(pm.response.json().filter((l) => l.current).length).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: end a login that isn't mine -> 404",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/sessions/0000",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "sessions",
+                "0000"
+              ]
+            },
+            "description": "An unknown id and somebody else's id give the same answer."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Log out everywhere else",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/sessions/others",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "sessions",
+                "others"
+              ]
+            },
+            "description": "Ends all other logins of Alice, this one stays."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: change password with a wrong current password -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/password",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "password"
+              ]
+            },
+            "description": "Being logged in is not enough to change the password. Nothing changes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"wrong-password\",\n  \"newPassword\": \"a-much-better-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Says what is wrong', () => pm.expect(pm.response.json().error).to.eql('Current password is wrong'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Recent activity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ]
+            },
+            "description": "Alice's own part of the audit log, newest first, 20 per page. No email, no IP address."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('The wrong password from the request before is on top', () => pm.expect(pm.response.json().events[0].type).to.eql('PASSWORD_CHANGE_FAILED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: recent activity with a negative page -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity?page=-1",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "-1"
+                }
+              ]
+            },
+            "description": "Bad input is a 400 with a fixed text, never a 500."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: admin statistics as a normal user -> 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/admin/stats",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "admin",
+                "stats"
+              ]
+            },
+            "description": "Only admins may see the statistics. Alice is logged in, but has the role USER."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('No numbers, only Forbidden', () => pm.expect(pm.response.json()).to.eql({ error: 'Forbidden' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: security events as a normal user -> 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/admin/events",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "admin",
+                "events"
+              ]
+            },
+            "description": "The security events of all accounts are only for admins with 2FA."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('No numbers, only Forbidden', () => pm.expect(pm.response.json()).to.eql({ error: 'Forbidden' }));"
                 ]
               }
             }
@@ -666,6 +939,35 @@
           ]
         },
         {
+          "name": "Demo: recent activity after logout -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ]
+            },
+            "description": "Only for logged-in users."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: download after logout -> 401",
           "request": {
             "method": "GET",
@@ -689,6 +991,54 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: guess a password (send 6 times) -> 401, then 429",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/login",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Send this 6 times. The first 5 answers are 401, then 429: this sender has to wait. The account does not exist, the answers are the same as for a real one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"guess-me@test.com\",\n  \"password\": \"wrong-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 or 429', () => pm.expect(pm.response.code).to.be.oneOf([401, 429]));",
+                  "if (pm.response.code === 429) { pm.test('Says how long to wait', () => pm.expect(Number(pm.response.headers.get('Retry-After'))).to.be.above(0)); }"
                 ]
               }
             }

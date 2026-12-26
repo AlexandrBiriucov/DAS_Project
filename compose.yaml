@@ -20,6 +20,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    networks: [database]
     restart: unless-stopped
 
   jiggly-pocket:
@@ -34,18 +35,48 @@ services:
       JIGGLY_ENCRYPTION_KEY: ${JIGGLY_ENCRYPTION_KEY:?set JIGGLY_ENCRYPTION_KEY in .env}
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # optional, only needed until the first admin exists (":-" = empty if not set)
+      JIGGLY_ADMIN_EMAIL: ${JIGGLY_ADMIN_EMAIL:-}
+      JIGGLY_ADMIN_PASSWORD: ${JIGGLY_ADMIN_PASSWORD:-}
       # inside Docker the database is reached by its service name, not localhost (not a secret)
       JIGGLY_DB_URL: jdbc:postgresql://postgres:5432/jiggly
       # encrypted uploads go to the named volume below, so they survive container rebuilds
       JIGGLY_STORAGE_DIR: /data/uploads
+      # behind nginx everything is HTTPS, so cookies may never travel unencrypted
+      JIGGLY_SECURE_COOKIES: "true"
+      # the visitor's address, written by nginx (nginx.conf); safe only because nobody but nginx can reach the app
+      JIGGLY_CLIENT_ADDRESS_HEADER: X-Real-IP
     volumes:
       - uploads:/data/uploads
     depends_on:
       postgres:
         condition: service_healthy   # start the app only once Postgres accepts connections
+    # no "ports": the app can't be reached from outside, only by nginx inside Docker
+    networks: [web, database]
+
+  # HTTPS: the only way in, https://localhost (port 80 only redirects there)
+  nginx:
+    container_name: "jiggly-nginx"
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    environment:
+      # HSTS, only for the real server (.env there); empty = off
+      JIGGLY_HSTS_SECONDS: ${JIGGLY_HSTS_SECONDS:-}
+    volumes:
+      - certs:/certs   # private key and certificate, made at the first start (nginx/40-certificate.sh)
+    depends_on:
+      - jiggly-pocket
     ports:
-      - "8081:8080"
+      - "80:8080"
+      - "443:8443"
+    networks: [web]   # nginx can't reach the database
+
+networks:
+  web:
+  database:
 
 volumes:
   postgres-data:
   uploads:
+  certs:

@@ -9,7 +9,7 @@ There are two ways to run the app. Both use the same Postgres container and the 
 |---|---|---|
 | Postgres | `docker compose up -d postgres` | started by compose |
 | App | `java -jar ...` on Windows | `jiggly-pocket` container |
-| URL | `http://localhost:8080` | `http://localhost:8081` |
+| URL | `http://localhost:8080` | `https://localhost` (through nginx) |
 | Encrypted files | `C:\DAS_Project\uploads\` | Docker volume `uploads` (`/data/uploads` in the container) |
 | Good for | quick runs while developing | the real setup (non-root user, volumes, only needed variables) |
 
@@ -26,7 +26,7 @@ docker version     # must show a "Server" part: Docker Desktop is running
 ## 1. One-time setup on a new machine: the `.env` file
 
 `.env` holds the secrets. It is in `.gitignore`, so it is never committed: everyone creates their own.
-It needs **all 4 values**:
+It needs **these 4 values** (the first admin is optional, see below):
 
 | Variable | Value |
 |---|---|
@@ -53,6 +53,31 @@ Good to know:
   later breaks the login (see Troubleshooting).
 - Never lose or change `JIGGLY_ENCRYPTION_KEY` once files are uploaded: files encrypted with the old key
   can't be decrypted any more.
+
+### The first admin (optional)
+
+Two more lines in `.env` (generate the password, at least 16 characters):
+
+```powershell
+$b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+```
+JIGGLY_ADMIN_EMAIL=admin@jiggly.local
+JIGGLY_ADMIN_PASSWORD=<the generated password>
+```
+Save the password in a password manager; you can change it after the first login. Then start the app and look at the log:
+
+| Situation | Log |
+|---|---|
+| no admin yet, both values set | `First admin created. ...` → now remove `JIGGLY_ADMIN_PASSWORD` from `.env` |
+| there is an admin already | the values are ignored (a warning if the password is still in `.env`) |
+| nothing set | `There is no admin ...`, the app runs normally |
+| only one value set, bad email or password shorter than 16 characters | the app **doesn't start**: `Set both ...` / `JIGGLY_ADMIN_PASSWORD must have ...` |
+| the email belongs to an existing account | `No admin created: ...`, that account stays a normal user. Use another email |
+
+Check: `docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role from users where role = 'ADMIN';"`
+
+Then log in as admin and turn on 2FA (Settings) right away: until then the admin functions stay closed.
 
 ## 2. Run the automated tests
 
@@ -105,6 +130,28 @@ pushes to other branches.
 - A green run means the analysis finished, not that it found nothing: look at the list.
 - For each finding: real → fix it (and note it in CLAUDE.md, "Threat model notes"); not real → **Dismiss alert** with a reason.
 
+### Docker image scan (Trivy)
+
+`.github/workflows/dockerimage-scan.yml`: builds our Docker images (app and nginx) and looks for known vulnerabilities in them (Linux
+packages, Java libraries, other programs). It runs on pull requests into `main`, on `main` and every Monday. Red means:
+a HIGH or CRITICAL vulnerability **that already has a fix**. The tables at the end of the log show what and where.
+
+- Finding in an Ubuntu package: usually just run the job again (**Re-run all jobs**); the build installs the newest updates.
+- Finding in `app/BOOT-INF/lib/...`: update that library (or Spring Boot) in the `pom.xml`.
+
+Docker on your PC keeps old build steps. To get the newest updates in your local image:
+`docker compose build --pull --no-cache jiggly-pocket`
+
+### `main` is protected
+
+Nobody can push to `main` directly. Every change: branch → push → pull request → all checks green → merge
+(rules: repository → **Settings** → **Rules** → **Rulesets**). To see it: on a throwaway branch run
+`git commit --allow-empty -m "test"` and `git push origin HEAD:main`. Expected: `push declined due to repository rule
+violations`. Then `git checkout main` and `git branch -D <branch>`.
+
+If a pull request waits forever for a check ("Expected — Waiting for status to be reported"), a job in
+`.github/workflows` was probably renamed: update its name in the ruleset.
+
 ## 3A. Start the app locally (mode A, port 8080)
 
 The app reads `.env` from the folder it is started in, so start it from `C:\DAS_Project`.
@@ -122,7 +169,7 @@ Then build and start the app (keep this window open):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar
 ```
 Wait for `Started JigglyPocketApplication`. On an empty database Flyway logs
-`Successfully applied 1 migration`; later starts log `Schema "public" is up to date`.
+`Successfully applied 7 migrations`; later starts log `Schema "public" is up to date`.
 Stop it with Ctrl+C.
 
 **Working on the frontend:** start the jar like this instead, and Spring reads the pages from the source folder.
@@ -132,17 +179,66 @@ Change a file in `static\`, refresh the browser, done (no rebuild):
 java -jar jiggly-pocket\target\jiggly-pocket-1.0-SNAPSHOT.jar --spring.web.resources.static-locations=file:jiggly-pocket/src/main/resources/static/
 ```
 
-## 3B. Start the full stack in Docker (mode B, port 8081)
+## 3B. Start the full stack in Docker (mode B, https://localhost)
 
 ```powershell
 docker compose up --build -d
-docker compose ps                 # jiggly-postgres "(healthy)", jiggly-pocket "Up", 0.0.0.0:8081->8080/tcp
+docker compose ps                 # jiggly-postgres "(healthy)", jiggly-pocket "Up" (8080/tcp, not published), jiggly-nginx 0.0.0.0:80->8080/tcp, 0.0.0.0:443->8443/tcp
 docker compose logs jiggly-pocket | Select-String "Flyway|Schema|Started"
-docker volume ls                  # das_project_postgres-data and das_project_uploads
+docker volume ls                  # das_project_postgres-data, das_project_uploads, das_project_certs
 ```
 The first build downloads Maven dependencies inside Docker and takes a few minutes; later builds are faster.
 The app container waits until Postgres is healthy, then Flyway runs, then the app starts.
 Rebuild after code changes with the same `docker compose up --build -d`.
+
+**HTTPS** (H.1): nginx is the only way in. The browser warns the first time ("Your connection is not private"), because we
+made the certificate ourselves: **Advanced → Continue to localhost**. The connection is encrypted anyway. The certificate
+is made at the first start and valid for a year. While the app starts (about 20 seconds) nginx answers `502`.
+
+```powershell
+curl.exe -k -i https://localhost/                                     # 200; -k: accept our own certificate
+curl.exe https://localhost/                                           # refused: nobody has confirmed the certificate
+curl.exe http://localhost:8081/                                       # can't connect: the app isn't reachable directly
+curl.exe -i http://localhost/                                         # 301, Location: https://localhost/ (H.2)
+docker compose logs nginx | Select-String certificate                 # "new self-signed one made", later "using the existing one"
+docker compose exec nginx id                                          # uid=101(nginx): not root
+docker compose exec nginx ls -l /certs                                # the private key: -rw------- nginx
+```
+In the browser (H.2): `http://localhost` leads to `https://localhost`. Log in, F12 → **Application** → Cookies:
+`JSESSIONID` and `XSRF-TOKEN` have a tick at **Secure** (the browser never sends them over plain http). In mode A (port 8080)
+there is no tick, on purpose: plain http on this computer. The cookie `theme` has none either (only the colors). Old TLS
+versions are refused:
+
+```powershell
+docker compose exec nginx sh -c "echo | openssl s_client -connect 127.0.0.1:8443 -tls1_1 -cipher ALL:@SECLEVEL=0 2>&1 | grep alert"   # protocol version
+docker compose exec nginx sh -c "echo | openssl s_client -connect 127.0.0.1:8443 -tls1_3 2>&1 | grep New"                              # TLSv1.3
+```
+The visitor's address (H.3): faked addresses don't help against the login limit. In PowerShell, in a scratch folder with
+`Get-Xsrf` and `bob.json` from section 4 (put a wrong password into `bob.json`):
+
+```powershell
+curl.exe -k -s -c x.txt https://localhost/auth/csrf
+1..6 | ForEach-Object { curl.exe -k -s -b x.txt -H "X-XSRF-TOKEN: $(Get-Xsrf x.txt)" -H "Content-Type: application/json" -H "X-Real-IP: 9.9.9.$_" -H "X-Forwarded-For: 9.9.9.$_" --data-binary "@bob.json" https://localhost/auth/login; "" }
+```
+Expected: 5 times `Invalid credentials`, then `Too many attempts`, although every request claims another address.
+Docker Desktop on Windows hides the visitors' addresses: nginx sees Docker's own address for requests from this computer,
+so different visitors can still look like one here. On a Linux server nginx should see the real ones (check after deploying).
+
+Too many uploads at once (H.4): one visitor may have 10 `POST` requests running at the same time, the next one gets `429`
+`Too many requests at the same time`. To see it (with `alice-docker.txt` logged in, section 4; a file of about 1 MB, e.g. `big.txt`):
+
+```powershell
+"some ordinary text " * 50000 | Set-Content big.txt
+$t = Get-Xsrf alice-docker.txt
+1..15 | ForEach-Object { Start-Process curl.exe -NoNewWindow -ArgumentList "-k -s -b alice-docker.txt -H `"X-XSRF-TOKEN: $t`" -F file=@big.txt --limit-rate 200K -w `" %{http_code}\n`" https://localhost/files/upload" }
+```
+Expected after a few seconds: 10 times `201`, 5 times `429`.
+
+HSTS (H.4) is **off** locally and must stay off: `docker compose logs nginx | Select-String HSTS` → `HSTS: off`. On the real
+server it is switched on in `.env` with `JIGGLY_HSTS_SECONDS` (first `300`, later `31536000`); then
+`curl.exe -s -D - -o NUL https://<domain>/` shows `Strict-Transport-Security: max-age=...`.
+
+A new certificate: `docker compose rm -sf nginx`, `docker volume rm das_project_certs`, `docker compose up -d`.
 
 Check what the container gets and how it runs (no secrets are printed, only names):
 ```powershell
@@ -165,8 +261,8 @@ mkdir C:\jiggly-test; cd C:\jiggly-test
 function Get-Xsrf($jar) { ((Select-String -Path $jar -Pattern "XSRF-TOKEN").Line -split "`t")[-1] }
 ```
 
-Sections 5–7 use **8080** (mode A). For mode B, replace `8080` with **8081** and use new cookie file
-names (e.g. `alice-docker.txt`), because cookies are per host and port.
+Sections 5–7 use **8080** (mode A). For mode B, replace `http://localhost:8080` with
+**`https://localhost`**, add **`-k`** to every `curl.exe`, and use new cookie file names (e.g. `alice-docker.txt`).
 
 ### How CSRF works
 
@@ -376,17 +472,73 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | Settings: QR code made locally | F12 → Network, click **Turn on** | only `POST /auth/2fa/setup` to this app; no request to any other site (the QR code is drawn by `js/lib/qrcodegen.js`) |
 | Settings without login | log out, open `/settings.html` | sent to the login page |
 | Fake image | `copy secret.txt fake.png`, upload `fake.png` | 415 |
-| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
+| Who am I | `curl.exe -i -b alice-cookies.txt http://localhost:8080/auth/me` | 200 `{"id":"...","email":"alice@...","role":"USER","twoFactorEnabled":false}`: only the logged-in user's own data, never the password hash or the 2FA secret |
 | Logout | `curl.exe -i -X POST -b alice-cookies.txt -c alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" http://localhost:8080/auth/logout`, then `/auth/me` again | 204, then 401 |
+
+### Roles (USER and ADMIN)
+
+| | not logged in | USER | ADMIN |
+|---|---|---|---|
+| `/files...` (list, upload, download, delete) | 401 | own files | 403 `{"error":"Forbidden"}`: admins have no files |
+| `/admin/...` | 401 | 403 | `/admin/stats`, `/admin/users`, `/admin/events` |
+| `/auth/me`, 2FA settings, logout | 401 | yes | yes |
+
+In the browser: log in as admin → you land on **Settings**, the menu has no "My files". Then F12 → Console:
+`(await fetch('/files')).status` → `403` (the server refuses, not only the menu), `(await fetch('/admin/users')).status`
+→ `200` (with 2FA). The same two lines as a normal user → `200` and `403`.
+
+**The admin area needs 2FA** (R.5). Without it every `/admin/...` request gives 403 `Turn on two-factor authentication
+first`: log in as admin → Settings → turn on 2FA → try again. If 2FA was turned on in another browser, an older session
+gets 403 `Log in again with your two-factor code`. Phone lost: switch 2FA off in the database (command in the 2FA section,
+with the admin's email), log in and turn it on again.
+
+Statistics, as admin in the same console: `await (await fetch('/admin/stats')).json()` → for example
+`{users: 13, locked: 0, withTwoFactor: 4, files: 611, failedLogins: 2}` (`users` counts all accounts, also the admin;
+`failedLogins`: wrong passwords and 2FA codes in the last 24 hours). As a normal user:
+`{error: 'Forbidden'}`.
+
+User list, as admin: `await (await fetch('/admin/users')).json()` → 20 accounts per page, sorted by email; the next page
+with `?page=1`. Each has only `id, email, role, locked, twoFactorEnabled, createdAt, fileCount` (never a password hash, a 2FA
+secret or a file name). `?page=-1`, `?page=abc` and `?page=2147483647` → 400, `?size=1000` is ignored.
+
+Search by a part of the email: `/admin/users?search=ali` (upper/lower case doesn't matter, combine with `&page=1`).
+Empty → all accounts, no match → empty list, over 254 characters or control characters (`?search=%00`) → 400. `%`, `_`
+and `' or 1=1 --` are ordinary text: they find only emails that really contain them.
+
+Lock an account, as admin (a POST needs the CSRF token). Best seen with two browsers (or a second device): Alice logged
+in in one, the admin in the other.
+
+```js
+const {id} = (await (await fetch('/admin/users?search=alice@test.com')).json()).users[0];
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+(await fetch(`/admin/users/${id}/lock`, {method: 'POST', headers: {'X-XSRF-TOKEN': token}})).status   // 204
+```
+`/unlock` works the same way. An admin account → 409, an unknown id → 404, without the header → 403.
+
+Then, as Alice: the next click or reload leads to the login page. Correct password → `Account locked` (403), wrong
+password → `Invalid credentials` like for everyone. After `/unlock` she can log in again (the old session stays ended)
+and her files are still there.
+
+Security events of all accounts, as admin: log in once with a wrong password in another browser, then
+
+```js
+console.table((await (await fetch('/admin/events')).json()).events)
+```
+Newest first, 20 per page (`?page=1`). Only failed or refused attempts and what admins did (`doneBy`): normal logins and
+logouts of other people are not shown. No `email`: a failed login with an unknown email. As a normal user → 403.
+
+The role is read from the database on every request. To see it, stay logged in as Alice, run
+`docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
+and reload "My files": she lands on Settings, without logging in again. **Change it back** with `role = 'USER'`.
 
 ### Frontend files (Phase 5)
 
 The pages are served by the app itself from `jiggly-pocket/src/main/resources/static/`. Open
-`http://localhost:8080/` (mode A) or `http://localhost:8081/` (mode B) in the browser.
-From another computer in the same network: `http://<this PC's IP>:8081/` (`ipconfig` shows the IP). Plain HTTP until Phase 6.
+`http://localhost:8080/` (mode A) or `https://localhost/` (mode B) in the browser.
+From another computer in the same network: `https://<this PC's IP>/` in mode B (`ipconfig` shows the IP; the Windows firewall must allow port 443).
 
 #### Using the web UI
-1. `http://localhost:8081/` → **Create one** → email + password (8–128 characters, twice) → **Create account**.
+1. `https://localhost/` → **Create one** → email + password (8–128 characters, twice) → **Create account**.
    You land on the login page with "Account created".
    Every password field (login, register, turning 2FA off) has a **Show** button: it shows the typed password as text,
    **Hide** turns it back into dots. Sending the form always turns it back into dots first.
@@ -472,9 +624,87 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions `1 init t` and `2 add totp t`.
+Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 7, all `t`. From V4 also
+`pending_logins`: logins that still wait for the 2FA code, with the number of codes tried (5 at most).
+
+Sessions (from V5, table `spring_session`): log in, stop the app (Ctrl+C), start it again, reload the page → still logged
+in. The stored sessions:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select session_id, principal_name, to_timestamp(last_access_time/1000) as last_access from spring_session where principal_name is not null;"
+```
+`principal_name` is the user's id. The `session_id` alone doesn't work as a cookie: the real cookie also has a signature.
+
+Too many wrong passwords: on the login page, type a wrong password 5 times → `Invalid credentials`; from the 6th try on
+`Too many attempts. Try again in 1 minute`, also with the correct password. Another email, or another device in the
+network, can still log in. Changing the password and turning off 2FA count together with the login; wrong 2FA codes are
+counted over several logins (10, then waiting). What is stored (only hashes, no email, no IP address):
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select left(key, 12) as key, attempts, blocked_until from login_attempts;"
+```
+Don't want to wait: `docker compose exec postgres psql -U jiggly -d jiggly -c "delete from login_attempts;"`
+
+Audit log: log in with a wrong password, log in correctly, change something (2FA, password, lock an account), log out, then:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select e.created_at, u.email as account, e.type, e.browser, e.system, a.email as done_by from audit_events e left join users u on u.id = e.user_id left join users a on a.id = e.actor_id order by e.id desc limit 20;"
+```
+The emails come from `users`; the log itself holds only ids. An empty account: failed login with an unknown email.
+`done_by` is filled only if an admin did it.
+
+Recent activity: the same log, but only the user's own events (no page yet, log in and use F12 → Console):
+
+```js
+const a = await (await fetch('/auth/activity?page=0')).json();
+console.table(a.events); a.total + ' events, ' + a.totalPages + ' pages'
+```
+Newest first, 20 per page. `byAdmin` is true if an admin did it (e.g. locked the account); it never says which admin.
+`?page=-1` → 400 "Page must not be negative", after logging out → 401. Log in as somebody else → only their events.
+
+Time limits: 30 minutes without a request, 12 hours in any case. To see the 12 hours without waiting, log in as Alice
+and make her login older, then reload the page → login page:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "update spring_session set creation_time = creation_time - 12*3600*1000 where principal_name = (select id::text from users where email = 'alice@test.com');"
+```
+For the 30 minutes: the same with `last_access_time = last_access_time - 31*60*1000`.
+
+Where am I logged in: log in as the same user in two browsers, then in one of them (F12 → Console):
+
+```js
+console.table(await (await fetch('/auth/sessions')).json(), ['browser', 'system', 'lastActiveAt', 'current'])
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+(await fetch('/auth/sessions/others', {method: 'DELETE', headers: {'X-XSRF-TOKEN': token}})).status   // 204
+```
+Reload the other browser → login page. One login only: `DELETE /auth/sessions/<id from the list>`.
+
+Turning 2FA on or off (Settings) does the same automatically: logged in with two browsers, turn on 2FA in one → the other
+one is logged out and needs a code from now on.
+
+Change the password (no page yet, F12 → Console; type your own passwords, they are only sent to our server):
+
+```js
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+(await fetch('/auth/password', {method: 'POST', headers: {'X-XSRF-TOKEN': token, 'Content-Type': 'application/json'},
+  body: JSON.stringify({currentPassword: 'OLD', newPassword: 'NEW'})})).status   // 204
+```
+Wrong current password → 401, too short → 400 (admins need 16 characters). Other browsers of this user are logged out,
+the old password doesn't work any more.
 `\d users` also shows the 2FA columns from V2: `totp_secret`, `totp_enabled` (`not null default false`),
 `totp_pending_secret`, `totp_last_step`, and the checks `users_totp_enabled_needs_secret`, `users_totp_last_step_not_negative`.
+From V3: `role` (`USER` or `ADMIN`, check `users_role_known`) and `locked` (`role` decides who may do what, `locked` accounts can't log in).
+Every account must be a normal, unlocked user, except the first admin:
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "select email, role, locked from users;"
+```
+
+The database refuses any other role (expected: `violates check constraint "users_role_known"`):
+
+```powershell
+docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'SUPERADMIN';"
+```
 
 ```powershell
 docker compose exec postgres psql -U jiggly -d jiggly -c "select email, totp_enabled, totp_secret is null as no_secret from users;"
@@ -494,25 +724,23 @@ each document's `user_id` is its owner's id, `path` is the random UUID name of t
 
 1. Register/log in Alice, upload `secret.txt` (steps 5–6), copy the document id.
 2. Stop the app (Ctrl+C) and start it again with the same `java -jar` command.
-3. Log in again with a **fresh** cookie file (the old session is gone: sessions are in memory) and download:
+3. Download with the **old** cookie file, without logging in again (sessions are stored in the database):
    ```powershell
-   curl.exe -s -c alice2.txt http://localhost:8080/auth/csrf
-   curl.exe -i -b alice2.txt -c alice2.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice2.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8080/auth/login
-   curl.exe -b alice2.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
+   curl.exe -b alice-cookies.txt http://localhost:8080/files/PASTE_ID -o downloaded.txt
    type downloaded.txt
    ```
-   Expected: login `200` with the same user id as before; the original text.
+   Expected: the original text.
 
 ### Mode B: containers removed and recreated
 
-1. On **8081**, log in Alice and upload `secret.txt`, copy the document id.
+1. On **https://localhost**, log in Alice and upload `secret.txt`, copy the document id.
 2. Remove the containers but **keep the volumes** (no `-v`), then start again:
    ```powershell
    docker compose down
    docker compose up -d
    ```
-3. Wait for `Started` (`docker compose logs jiggly-pocket`), log in again with a fresh cookie file on 8081
-   (as in mode A, step 3, with `8081`) and download the same id: `200` and the original content.
+3. Wait for `Started` (`docker compose logs jiggly-pocket`), log in again with a fresh cookie file
+   (as in mode A, step 3, with `-k` and `https://localhost`) and download the same id: `200` and the original content.
 
 `docker compose down -v` (with `-v`) also deletes both volumes: all users, records and encrypted files are gone.
 
@@ -535,7 +763,9 @@ docker compose down        # removes containers, keeps the data (volumes)
 ## 11. Postman
 
 Import `postman/Jiggly.postman_collection.json` (Postman: **Import** → pick the file). `{{base}}` is
-`http://localhost:8081` (mode B); change it in the collection's **Variables** tab to `http://localhost:8080` for mode A.
+`https://localhost` (mode B); change it in the collection's **Variables** tab to `http://localhost:8080` for mode A.
+For mode B turn off **Settings → General → SSL certificate verification** (we made the certificate ourselves); turn it on
+again afterwards.
 A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST and DELETE sends it.
 Run the folders top to bottom (Postman has one cookie jar, so one session at a time); each request has a test on the expected status (see the **Test Results** tab).
 
@@ -543,7 +773,7 @@ Run the folders top to bottom (Postman has one cookie jar, so one session at a t
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
 | 2. Alice: files | Upload file (pick a file in Body) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt` |
-| 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401 | as in each request's name |
+| 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401, 401 | as in each request's name |
 | 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
 | 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
 | 6. 2FA (Carol) | see below | as in each request's name |
@@ -587,8 +817,8 @@ uses **8090**: ZAP → Tools → Options → Network → Local Servers/Proxies �
    "Threat model notes" in CLAUDE.md (found / fixed / proof), like T14.
 
 Expected: no High or Medium alerts about XSS or injection. Low/informational alerts that are known and accepted:
-plain HTTP (until Phase 6); `XSRF-TOKEN` cookie without `HttpOnly` (on purpose: JS must read it, it's the CSRF
-design); cookies without `Secure` (HTTP until Phase 6).
+plain HTTP and cookies without `Secure` (only mode A, for development); `XSRF-TOKEN` cookie without `HttpOnly` (on purpose: JS must read it, it's the CSRF
+design).
 
 ## Troubleshooting
 
@@ -598,7 +828,9 @@ design); cookies without `Secure` (HTTP until Phase 6).
 | `docker compose ...` says `set JIGGLY_ENCRYPTION_KEY in .env` (or another variable) | `.env` is missing that value, or you're not in `C:\DAS_Project`. See section 1. |
 | Mode A: `Connection to localhost:5432 refused` | Postgres isn't running: `docker compose up -d postgres`. |
 | `password authentication failed for user "jiggly"` | `POSTGRES_PASSWORD` in `.env` differs from the one the volume was created with. Put the old one back, or (deletes all data!) `docker compose down -v` and start again. |
-| `Port 8080 was already in use` / port 8081 busy | Another app (or a second copy of Jiggly) is running. Stop it, or stop the other mode. |
+| `Port 8080 was already in use` / port 80 or 443 busy | Another app (or a second copy of Jiggly) is running. Stop it, or stop the other mode. |
+| Mode A: login gives `403 Forbidden` right after using mode B in the same browser | Cookies ignore the port, so both modes share them. Delete the cookies of `localhost` (F12 → Application), or open `http://127.0.0.1:8080`. |
+| `502 Bad Gateway` on `https://localhost` | The app is still starting (about 20 seconds) or has stopped: `docker compose logs jiggly-pocket`. |
 | Every POST gives `403 Forbidden` | The CSRF header is empty: run `Get-Xsrf alice-cookies.txt`; if it prints nothing, get a token first (`/auth/csrf`) or paste the `Get-Xsrf` function into this window. |
 | Download gives 404 for your own file | Uploaded in the other mode (separate upload folders, section 9), or wrong id (use the document id from the upload response). |
 | psql prints `>>` or does nothing | The command was cut off; copy the whole line, ending with the closing `"`. |
@@ -614,11 +846,11 @@ design); cookies without `Secure` (HTTP until Phase 6).
 
 ## Known limitations (current state)
 
-- Sessions are in memory: after an app restart everyone has to log in again (accounts and files are kept).
+- Sessions are stored in the database: after an app restart everyone stays logged in. Only a new `JIGGLY_ENCRYPTION_KEY` or deleting the volume ends them all.
 - Local runs and Docker runs share the database but not the upload folder (section 9).
 - The app connects as the database owner (`POSTGRES_USER`); a separate low-privilege role would be extra hardening.
 - The database volume is not encrypted (emails, hashes, file names readable on the Docker host; file contents are encrypted).
-- Plain HTTP, and port 8081 is published on all network interfaces, until Phase 6 (nginx + HTTPS).
+- The certificate is self-signed (browser warning) until the deployment with a real domain. Mode A (port 8080) is plain HTTP, only for development.
 - The email check is loose: quoted emails like `"<img src=x onerror=alert(1)>"@x58.com` are accepted (shown as plain
   text, harmless). Such users can't log in through the web form (the browser's email field refuses quotes), only
   through the API. Stricter email rule: Phase 7.
@@ -672,27 +904,27 @@ cd C:\jiggly-test
 function Get-Xsrf($jar) { ((Select-String -Path $jar -Pattern "XSRF-TOKEN").Line -split "`t")[-1] }
 4. Get a CSRF token, saved in a.txt → 200
 
-curl.exe -i -c a.txt http://localhost:8081/auth/csrf
+curl.exe -k -i -c a.txt https://localhost/auth/csrf
 5. Register Alice → 201, or 409 if she already exists (fine)
 
-curl.exe -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8081/auth/register
+curl.exe -k -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" https://localhost/auth/register
 6. Log in → 200, plus a session cookie and a new CSRF token
 
-curl.exe -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" http://localhost:8081/auth/login
+curl.exe -k -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -H "Content-Type: application/json" --data-binary "@alice.json" https://localhost/auth/login
 7. Upload a file → 201 and an id; copy it
 
-curl.exe -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -F "file=@secret.txt" http://localhost:8081/files/upload
+curl.exe -k -i -b a.txt -c a.txt -H "X-XSRF-TOKEN: $(Get-Xsrf a.txt)" -F "file=@secret.txt" https://localhost/files/upload
 8. Download it (replace PASTE_ID) → hello, this is a secret
 
-curl.exe -b a.txt http://localhost:8081/files/PASTE_ID
+curl.exe -k -b a.txt https://localhost/files/PASTE_ID
 9. Check the protection
 
 Without the login cookie → 401
 
-curl.exe -i http://localhost:8081/files/PASTE_ID
+curl.exe -k -i https://localhost/files/PASTE_ID
 Logged in, but without the CSRF header → 403
 
-curl.exe -i -b a.txt -F "file=@secret.txt" http://localhost:8081/files/upload
+curl.exe -k -i -b a.txt -F "file=@secret.txt" https://localhost/files/upload
 10. Check that data survives: remove the containers, keep the volumes, start again
 
 cd C:\DAS_Project; docker compose down; docker compose up -d; cd C:\jiggly-test

@@ -7,8 +7,10 @@ import com.faf.jiggly.pocket.domain.port.DocumentRepository;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * The Postgres implementation of the domain port {@link DocumentRepository}. This is the only
@@ -49,4 +51,21 @@ public class DocumentRepositoryAdapter implements DocumentRepository {
                 .map(converter::toSummary)
                 .toList();
     }
+
+    @Override
+    public long numberOfFiles(){
+        return jpa.count();
+    }
+
+    @Override
+    public Map<UUID, Long> countByOwners(List<UUID> userIds) {
+        if (userIds.isEmpty()) {
+            return Map.of();
+        }
+        return jpa.countByUserIds(userIds).stream()
+                .collect(Collectors.toMap(SpringDataDocumentRepository.FileCount::getUserId,
+                        SpringDataDocumentRepository.FileCount::getFiles));
+    }
+
+
 }

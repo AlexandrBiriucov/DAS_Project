@@ -1,2 +1,4 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+# shell scripts run in Linux containers: Windows line ends would break them
+*.sh text eol=lf
