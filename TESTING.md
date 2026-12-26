@@ -84,7 +84,7 @@ Then log in as admin and turn on 2FA (Settings) right away: until then the admin
 ```powershell
 .\mvnw.cmd -pl jiggly-pocket -am test
 ```
-Expected: `Tests run: 182, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
+Expected: `Tests run: 326, Failures: 0, Errors: 0` and `BUILD SUCCESS` (the number grows as tests are added).
 The Spring tests start their own temporary Postgres 17 container (Testcontainers) and remove it at the
 end; they never touch the compose database or your uploads. Docker Desktop must be running.
 
@@ -99,6 +99,15 @@ fresh Linux machine (Docker is already there for Testcontainers). Nothing change
 | yellow circle | running (about 1-2 minutes) | wait |
 | green check | build and all tests passed | nothing |
 | red cross | build or a test failed | open the run → `build-and-test` → the red step shows the error; the full reports are at the bottom of the run page under **Artifacts** → `test-reports` (kept 7 days) |
+
+The first step, **Check the JavaScript of the pages** (`.github/scripts/check-javascript.mjs`), takes a second: it finds files
+that a browser couldn't even start (syntax errors, a name declared twice, an import that doesn't exist). It doesn't click
+through the pages, so still open every page after a change. The same on your PC (Docker instead of installing Node.js):
+
+```powershell
+docker run --rm -v "${PWD}:/w:ro" -w /w node:24-alpine node --no-warnings --experimental-vm-modules .github/scripts/check-javascript.mjs
+```
+Expected: `38 files checked, 0 with problems` (the number grows).
 
 No run at all after a push: the file must be in `.github/workflows/`, GitHub ignores workflow files anywhere else.
 
