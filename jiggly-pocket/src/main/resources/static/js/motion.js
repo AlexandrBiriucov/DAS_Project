@@ -25,17 +25,21 @@ export function slideIn(nodes) {
         { duration: 320, delay: Math.min(i, MAX_STEPS) * 45, easing: EASE_OUT, fill: "backwards" }));
 }
 
-/** A deleted row slides away. Resolves when it's gone, so the list can be drawn again. */
+/**
+ * A deleted row slides away. Resolves when it's gone, so the list can be drawn again, and never later than after a
+ * moment: browsers pause animations in a hidden tab, and nothing important may wait for that.
+ */
 export async function slideOut(node) {
     if (!motionOn()) {
         return;
     }
-    try {
-        await node.animate({ opacity: [1, 0], transform: ["none", "translateX(60px) scale(0.96)"] },
-            { duration: 200, easing: EASE_OUT, fill: "forwards" }).finished;
-    } catch {
-        // the row was removed in the meantime: nothing left to animate
-    }
+    const duration = 200;
+    const animation = node.animate({ opacity: [1, 0], transform: ["none", "translateX(60px) scale(0.96)"] },
+        { duration, easing: EASE_OUT, fill: "forwards" });
+    await Promise.race([
+        animation.finished.catch(() => {}),   // the row was removed in the meantime: nothing left to animate
+        new Promise((resolve) => window.setTimeout(resolve, duration * 2)),
+    ]);
 }
 
 /** Runs `change` (which switches the colors); the new colors spread in a circle from the middle of `source`. */

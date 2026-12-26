@@ -243,7 +243,7 @@ Steps:
 
 OWASP ZAP: the Postman collection is sent through ZAP as a proxy (ZAP on port 8090, because the app uses 8080/8081), then an active scan. Findings are in "Threat model notes" below.
 
-## Phase UX (frontend only, no backend change) — branch `feature/frontend-ux`, UX.1 written
+## Phase UX (frontend only, no backend change) — by the teammate, UX.1–UX.6 merged into `feature/connect-frontend`
 Small frontend improvements that need no backend change, so they can't conflict with the teammate's backend work (roles/admin, sessions). Only files in `static/` (plus docs). The teammate reviews the branch before it goes into `main`. Same rules as Phase 5.
 - UX.1 — written (not committed): sort menu on My files (`js/file-sort.js`: newest, oldest, name A–Z, Z–A; `Intl.Collator` numeric, case-insensitive; a sorted copy, never a request); "Show/Hide" button in every password field (login, register, 2FA disable; `js/components/password-toggle.js`): only switches `type`, every field goes back to `password` on submit and on the 2FA code step. Checked in the browser on the Docker app.
 - UX.2 — written with UX.6: after a 401 `api.js` goes to `/?expired=1`, the login page shows a fixed text; nothing from the URL is put into the page.
@@ -260,6 +260,13 @@ Small frontend improvements that need no backend change, so they can't conflict 
   - The new screens live inside the existing pages, chosen by the part after `#` (`js/router.js`), so `SecurityConfig` stays as it is: `/files.html#home|shared|favourites|recent|trash|screens`, `/settings.html#users|security-log`, `/#start`, `/#link`. A new screen = one entry in `userViews()` (`js/pages/views.js`) + one line in `sidebar.js`.
   - Building blocks: `js/components/ui.js` (buttons, cards, rows, tabs, chips), `dialog.js`, `menu.js`, `toast.js`; styles in `css/views.css`.
   - "All screens" (`#screens`) lists every screen and whether it works; remove it and its menu line before the final version.
+
+## Phase Connect frontend — F.1 DONE, next F.2, branch `feature/connect-frontend` (from `feature/themes` + `main`)
+The teammate's new pages (Phase UX above) get the real data of the finished backends. How to connect a feature: see UX.6.
+- F.1 — DONE: merged without conflicts, all tests pass, every new JS file read, tried in the browser (HTML as file name, description and file content shown as text, no CSP violation, nothing in the browser storage, 2FA setup, admin's Users page with lock). One bug fixed: deleting several files waited for each row's animation, so in a hidden tab only the first one was deleted. **Nothing important may wait for an animation** (`slideOut` has a time limit now).
+- F.2 — Settings: "Where you're logged in" (`/auth/sessions`; no IP address, the design shows one) and "Change password" (`/auth/password`, `redirectOn401: false`).
+- F.3 — "Recent" (`/auth/activity`; only account events, uploads and deletions aren't recorded) and the admin's "Security log" (`/admin/events`), `failedLogins` in the statistics; admins land on Users after the login (`files.js` still sends them to Settings).
+- F.4 — hide every sample screen, card and button with one switch (also "All screens", and Users/Security log for normal users, `/#link` with its password field), so each comes back when its backend is ready.
 
 ## Phase 2FA (two-factor authentication, TOTP) — DONE, branch `feature/2fa`
 Optional per user; users who never enable 2FA keep working exactly as before (all pre-2FA tests unchanged). The rules are in "Security rules" above, the endpoints in "API contract for the frontend" below.

@@ -237,6 +237,7 @@ async function deleteFiles(chosen) {
     }
     hideMessage(uploadInfo);
     const problems = [];
+    const leaving = [];
     for (const file of chosen) {
         try {
             await api.deleteFile(file.id);
@@ -244,12 +245,13 @@ async function deleteFiles(chosen) {
             play("remove");
             const row = list.querySelector(`[data-id="${CSS.escape(file.id)}"]`);
             if (row) {
-                await slideOut(row);
+                leaving.push(slideOut(row));   // the next file is deleted meanwhile, never after the animation
             }
         } catch (error) {
             problems.push(`${file.title}: ${error.message}`);   // e.g. "Not found"
         }
     }
+    await Promise.all(leaving);
     await refreshList();
     if (problems.length > 0) {
         showMessage(listError, problems.join(" · "));
