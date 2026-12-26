@@ -42,7 +42,7 @@ class DatabaseSchemaTests {
                 "select version || ' ' || success from flyway_schema_history where version is not null order by installed_rank",
                 String.class);
 
-        assertThat(applied).containsExactly("1 true", "2 true", "3 true", "4 true", "5 true", "6 true", "7 true");
+        assertThat(applied).containsExactly("1 true", "2 true", "3 true", "4 true", "5 true", "6 true", "7 true", "8 true");
     }
 
     @Test
@@ -68,7 +68,8 @@ class DatabaseSchemaTests {
                 "title character varying(255) not null",
                 "path character varying(64) not null",
                 "description character varying(500) null",
-                "created_at timestamp with time zone not null default now()");
+                "created_at timestamp with time zone not null default now()",
+                "favourite boolean not null default false");
     }
 
     @Test

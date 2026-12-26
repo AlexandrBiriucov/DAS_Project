@@ -176,6 +176,8 @@ class RoleAccessTests {
                 admin.send("GET", "/files"),
                 admin.upload("from the admin"),
                 admin.send("GET", "/files/" + fileId),
+                admin.send("PUT", "/files/" + fileId + "/favourite", "application/json", "{\"favourite\":true}"),
+                admin.send("PUT", "/files/" + fileId + "/name", "application/json", "{\"name\":\"x\"}"),
                 admin.send("DELETE", "/files/" + fileId))) {
             assertThat(response.statusCode()).as(response.request().method() + " " + response.uri().getPath()).isEqualTo(403);
             assertThat(response.body()).isEqualTo(FORBIDDEN);

@@ -1,8 +1,10 @@
 package com.faf.jiggly.pocket.adapter.out.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.List;
@@ -29,11 +31,24 @@ interface SpringDataDocumentRepository extends JpaRepository<DocumentJpaEntity, 
         long getFiles();
     }
 
+
     /** One query for all given users, instead of one per user (N+1). Parameterized JPQL, never concatenated. */
     @Query("select d.userId as userId, count(d) as files from DocumentJpaEntity d "
             + "where d.userId in :userIds group by d.userId")
     List<FileCount> countByUserIds(@Param("userIds") Collection<UUID> userIds);
 
-    // long count();
+    /**
+     * Changes only the star. The owner is part of the condition, so nobody can change somebody else's file.
+     * Returns the number of changed rows: 1, or 0 if there is no such file or it isn't this user's.
+     */
+    @Modifying
+    @Transactional
+    @Query("update DocumentJpaEntity d set d.favourite = :favourite where d.id = :id and d.userId = :userId")
+    int setFavourite(@Param("id") UUID id, @Param("userId") UUID userId, @Param("favourite") boolean favourite);
 
+    /** Changes only the name shown to the user, same condition as above. The encrypted file keeps its random name. */
+    @Modifying
+    @Transactional
+    @Query("update DocumentJpaEntity d set d.title = :title where d.id = :id and d.userId = :userId")
+    int rename(@Param("id") UUID id, @Param("userId") UUID userId, @Param("title") String title);
 }

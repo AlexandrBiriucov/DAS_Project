@@ -531,6 +531,135 @@
           ]
         },
         {
+          "name": "Star the file",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"favourite\": true}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/favourite",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "favourite"
+              ]
+            },
+            "description": "Send it twice: still 204, the star stays on."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rename the file",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"renamed in Postman\"}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/name",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "name"
+              ]
+            },
+            "description": "Only the name is sent. The server adds the ending of the old name, so nobody can change it."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: rename with a path -> 400",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"../../etc/passwd\"}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/name",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "name"
+              ]
+            },
+            "description": "Slashes, quotes, control characters and names of only dots are refused."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Download file",
           "request": {
             "method": "GET",
@@ -583,7 +712,12 @@
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('Only id, title, description, createdAt', () => {",
-                  "  pm.response.json().forEach(f => pm.expect(Object.keys(f)).to.have.members(['id', 'title', 'description', 'createdAt']));",
+                  "  pm.response.json().forEach(f => pm.expect(Object.keys(f)).to.have.members(['id', 'title', 'description', 'createdAt', 'favourite']));",
+                  "});",
+                  "pm.test('The new name, and the star is on', () => {",
+                  "  const file = pm.response.json().find(f => f.id === pm.collectionVariables.get('fileId'));",
+                  "  pm.expect(file.title).to.match(/^renamed in Postman/);",
+                  "  pm.expect(file.favourite).to.eql(true);",
                   "});"
                 ]
               }
@@ -1323,6 +1457,94 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: Bob renames Alice's file -> 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"hacked\"}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/name",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "name"
+              ]
+            },
+            "description": "The owner is part of the UPDATE statement, so Alice's file keeps its name."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a file that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: Bob removes Alice's star -> 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"favourite\": false}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/favourite",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "favourite"
+              ]
+            },
+            "description": "Same answer as for a file that doesn't exist."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a file that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
                 ]
               }
             }

@@ -317,9 +317,9 @@ curl.exe -i -b alice-cookies.txt http://localhost:8080/files
 ```
 Expected: `200` and a JSON array of **only the logged-in user's** files, newest first, for example:
 ```json
-[{"id":"3f2c…","title":"secret.txt","description":"my notes","createdAt":"2026-12-08T10:15:30.123456Z"}]
+[{"id":"3f2c…","title":"secret.txt","description":"my notes","createdAt":"2026-12-08T10:15:30.123456Z","favourite":false}]
 ```
-- Exactly four fields per file: `id`, `title`, `description`, `createdAt` (ISO-8601, UTC).
+- Exactly five fields per file: `id`, `title`, `description`, `createdAt` (ISO-8601, UTC), `favourite` (star, from RF.2).
 - `description` is always present; it is `null` when the file was uploaded without one.
 - Never `path` (the stored file name) and never the owner id.
 - A user without files gets `[]`. There is no way to ask for someone else's list: the owner comes from the session.
@@ -339,6 +339,32 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 - "Not found", "not yours" and an invalid id all give the same `404 {"error":"Not found"}`, like download.
 - The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
   `docker compose exec jiggly-pocket ls /data/uploads`.
+
+### Star a file (`PUT /files/{id}/favourite`)
+
+On the page: click the star of a file in **My files**: it moves to the top, also after a reload, and is listed under
+**Favourites**. The same by hand (F12 → Console):
+
+```js
+const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+const {id} = (await (await fetch('/files')).json())[0];
+(await fetch(`/files/${id}/favourite`, {method: 'PUT', headers: {'X-XSRF-TOKEN': token, 'Content-Type': 'application/json'},
+  body: JSON.stringify({favourite: true})})).status                                   // 204
+console.table(await (await fetch('/files')).json(), ['title', 'favourite'])           // true for this file
+```
+The same with `favourite: false` removes it. With the id of somebody else's file → 404, without the token → 403.
+
+### Rename a file (`PUT /files/{id}/name`)
+
+On the page: **...** → **Rename**. Only the name can be typed, the ending is shown behind the field. A name like `a/b` → the
+server's text in the window. The same by hand, with `token` and `id` from above; the server keeps the old ending:
+
+```js
+(await fetch(`/files/${id}/name`, {method: 'PUT', headers: {'X-XSRF-TOKEN': token, 'Content-Type': 'application/json'},
+  body: JSON.stringify({name: 'contract'})})).status                                  // 204
+console.table(await (await fetch('/files')).json(), ['title'])                        // contract.txt (if it was a .txt)
+```
+`name: 'virus.exe'` → `virus.exe.txt`. `name: ''`, `'a/b'` or `'..'` → 400. The menu **Recent** says "File renamed", never a name.
 
 ### 2FA: the authenticator app (read this first)
 
@@ -562,7 +588,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
    A click on the **name** shows images and text in a window. **...** → **Delete** (or tick several files → **Delete**)
    asks for confirmation, then removes the rows and the encrypted files for good.
-   **Planned features** (folders, favourites, rename, sharing, trash, storage, delete account) are hidden until their server
+   **Planned features** (folders, sharing, trash, storage, delete account) are hidden until their server
    part exists: `js/features.js`. To see their screens with sample data, set the switch to `true` there and refresh (don't
    commit that). `allScreens: true` also shows a page with every screen. An admin lands on the real **Users** page.
 5. **Settings** (menu): your email; **Appearance**: six themes, the new colors spread from the clicked card (kept in this browser, cookie `theme`);
@@ -596,7 +622,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 | Edited display cookies are harmless (UX.5) | F12 → Console: `document.cookie='theme=<b>x; Path=/'; document.cookie='volume=abc; Path=/'`, reload | default colors, normal volume, no error; the value is never shown on the page |
 | No sound or motion when off (UX.5) | Settings: turn off **Sounds** and **Animations**, click around, reload | silent, nothing moves, still off after the reload |
 | Preview never runs a file (UX.6) | upload a `.txt` with `<script>alert(1)</script>`, click its name | the text is shown, no alert |
-| Sample features send nothing (UX.6) | switch `folders`, `rename` and `sharing` on in `js/features.js`, F12 → Network, create a folder, rename and share a file | no request at all |
+| Sample features send nothing (UX.6) | switch `folders` and `sharing` on in `js/features.js`, F12 → Network, create a folder and share a file | no request at all |
 | Session ended (UX.6) | log out in a second tab, reload `/files.html` in the first | login page with "Please log in. Your session has ended ..." |
 | Sort does not ask the server (UX.1) | F12 → Network on `/files.html`, change **Sort** | no new request; the list is reordered |
 | Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |
@@ -765,7 +791,7 @@ Run the folders top to bottom (Postman has one cookie jar, so one session at a t
 | Folder | Requests | Expected |
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
-| 2. Alice: files | Upload file (pick a file in Body) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt` |
+| 2. Alice: files | Upload file (pick a file in Body) → Star the file (204) → Rename the file (204) → a refused name (400) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt`/`favourite` |
 | 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401, 401 | as in each request's name |
 | 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
 | 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |

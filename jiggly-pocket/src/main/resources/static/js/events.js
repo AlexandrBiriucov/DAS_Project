@@ -20,6 +20,7 @@ const EVENTS = {
     ACCOUNT_UNLOCKED: ["Account unlocked", "lock"],
     FILE_UPLOADED: ["File uploaded", "upload"],
     FILE_DOWNLOADED: ["File opened or downloaded", "download"],
+    FILE_RENAMED: ["File renamed", "edit"],
     FILE_DELETED: ["File deleted", "trash"],
 };
 

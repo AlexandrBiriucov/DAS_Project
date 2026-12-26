@@ -40,8 +40,8 @@ function fileRow(file, checked, { onOpen, onSelect, onStar, onShare, menuItems }
             el("p", { class: "file-row__meta", text: formatDate(file.createdAt) })),
         el("div", { class: "file-row__actions" },
             file.sharedCount > 0 ? chip(`Shared: ${file.sharedCount}`, "ok") : null,
-            onStar && iconButton(file.starred ? "star-on" : "star", `Favourite: ${file.title}`,
-                { pressed: file.starred, className: "icon-btn--extra", onClick: () => onStar(file) }),
+            onStar && iconButton(file.favourite ? "star-on" : "star", `Favourite: ${file.title}`,
+                { pressed: file.favourite, className: "icon-btn--extra", onClick: () => onStar(file) }),
             onShare && iconButton("share", `Share ${file.title}`, { className: "icon-btn--extra", onClick: () => onShare(file) }),
             download,
             menuButton(`More actions for ${file.title}`, menuItems(file))));

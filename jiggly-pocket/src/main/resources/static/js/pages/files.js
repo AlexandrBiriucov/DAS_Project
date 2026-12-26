@@ -1,9 +1,10 @@
 // "My files" page (files.html): menu, search, file types, list, preview, upload, delete.
-// Folders, stars, new names and sharing are examples from js/demo.js until the backend has them; hidden by js/features.js.
+// Folders and sharing are examples from js/demo.js until the backend has them; hidden by js/features.js.
 import { api } from "../api.js";
 import { askText, confirmDialog, openDialog } from "../components/dialog.js";
 import { renderFileList } from "../components/file-list.js";
 import { openPreview } from "../components/preview.js";
+import { openRenameDialog } from "../components/rename-dialog.js";
 import { openShareDialog } from "../components/share-dialog.js";
 import { renderSidebar } from "../components/sidebar.js";
 import { sampleToast, toast } from "../components/toast.js";
@@ -106,9 +107,9 @@ function draw() {
         onShare: FEATURES.sharing && share,
         menuItems: (file) => [
             { icon: "eye", label: "Preview", onClick: () => openPreview(file, visible) },
-            FEATURES.rename && { icon: "edit", label: "Rename", onClick: () => rename(file) },
+            FEATURES.rename && { icon: "edit", label: "Rename", onClick: () => openRenameDialog(file, refreshList) },
             FEATURES.folders && { icon: "folder", label: "Move to folder", onClick: () => move([file.id]) },
-            FEATURES.favourites && { icon: file.starred ? "star-on" : "star", label: file.starred ? "Remove star" : "Add star", onClick: () => toggleStar(file) },
+            FEATURES.favourites && { icon: file.favourite ? "star-on" : "star", label: file.favourite ? "Remove star" : "Add star", onClick: () => toggleStar(file) },
             FEATURES.sharing && { icon: "share", label: "Share", onClick: () => share(file) },
             { icon: "trash", label: "Delete", danger: true, onClick: () => deleteFiles([file]) },
         ].filter(Boolean),
@@ -152,7 +153,7 @@ function drawSelection() {
         }));
 }
 
-// ---------- examples (js/demo.js): folders, stars, names, sharing ----------
+// ---------- examples (js/demo.js): folders, sharing ----------
 
 function drawFolders(all) {
     if (!FEATURES.folders) {
@@ -204,30 +205,22 @@ function move(ids) {
         ...folders.filter((folder) => folder.id !== openFolder).map((folder) => target(folder.name, folder.id))));
 }
 
-async function rename(file) {
-    const name = await askText({ title: "Rename file", label: "New name", value: file.title, action: "Rename", sample: true });
-    if (!name || name === file.title) {
-        return;
-    }
-    if (fileTypeOf(name).id !== fileTypeOf(file.title).id) {
-        toast("The ending (.png, .pdf, ...) must stay the same.", "error");
-        return;
-    }
-    await demo.renameFile(file.id, name);
-    draw();
-    sampleToast("Renamed.");
-}
-
-async function toggleStar(file) {
-    await demo.setStarred(file.id, !file.starred);
-    draw();
-}
-
 function share(file) {
     openShareDialog(file, draw);
 }
 
-// ---------- delete (real) ----------
+// ---------- stars ----------
+
+async function toggleStar(file) {
+    try {
+        await api.setFavourite(file.id, !file.favourite);
+    } catch (error) {
+        toast(error.message, "error");   // e.g. "Not found": deleted in another window
+    }
+    await refreshList();
+}
+
+// ---------- delete ----------
 
 async function deleteFiles(chosen) {
     const one = chosen.length === 1;
@@ -344,7 +337,7 @@ async function start() {
     setupViews({ own: $("#files-view"), container: $("#view"), views: userViews(me) });
     window.addEventListener("hashchange", () => {
         if (window.location.hash === "") {
-            draw();   // e.g. a star was removed on the Favourites screen
+            refreshList();   // e.g. a star was removed on the Favourites screen
         }
     });
     await refreshList();

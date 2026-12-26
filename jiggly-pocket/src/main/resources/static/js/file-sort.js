@@ -14,8 +14,8 @@ export const SORTS = [
     { id: "name-desc", label: "Name Z–A", compare: (a, b) => byName(b, a) },
 ];
 
-/** A sorted copy of `files` (the list itself is not changed). Unknown id → the default order. */
+/** A sorted copy of `files` (the list itself is not changed), files with a star first. Unknown id → the default order. */
 export function sortFiles(files, sortId) {
     const sort = SORTS.find((entry) => entry.id === sortId) || SORTS[0];
-    return [...files].sort(sort.compare);   // stable: equal entries keep the server's order
+    return [...files].sort((a, b) => Number(b.favourite) - Number(a.favourite) || sort.compare(a, b));   // stable: equal entries keep the server's order
 }

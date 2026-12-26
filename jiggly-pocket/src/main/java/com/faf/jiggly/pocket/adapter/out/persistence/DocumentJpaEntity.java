@@ -53,6 +53,13 @@ public class DocumentJpaEntity implements Persistable<UUID> {
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
 
+    /**
+     * Marked with a star. New files start without one (database default). Never written through this entity: a star is
+     * set with its own UPDATE statement, so saving an old copy can't undo it.
+     */
+    @Column(name = "favourite", nullable = false, insertable = false, updatable = false)
+    private boolean favourite;
+
     /** Ids come from the domain, so tell Spring Data a new document is an INSERT, never a merge (see UserJpaEntity). */
     @Transient
     private boolean newEntity;
@@ -106,5 +113,9 @@ public class DocumentJpaEntity implements Persistable<UUID> {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public boolean isFavourite() {
+        return favourite;
     }
 }
