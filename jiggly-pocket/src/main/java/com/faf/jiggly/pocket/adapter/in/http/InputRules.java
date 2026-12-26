@@ -9,13 +9,19 @@ import java.util.regex.Pattern;
  * valid in an email, a file name or a description. They are rejected with 400 before anything reaches the
  * database: Postgres refuses the NUL byte in text columns, which used to surface as a 500
  * (found by the OWASP ZAP active scan).
+ * The same goes for half characters (a surrogate U+D800–U+DFFF alone, e.g. half of an emoji, which JSON can contain):
+ * they are no valid text and would be stored as "?", so something else than what was sent. A complete emoji is one
+ * character for these patterns and is fine.
  */
 public final class InputRules {
 
     /** For {@code @Pattern}: the whole value contains no control character (an empty value is fine). */
-    public static final String NO_CONTROL_CHARS = "[^\\x00-\\x1F\\x7F]*";
+    public static final String NO_CONTROL_CHARS = "[^\\x00-\\x1F\\x7F\\x{D800}-\\x{DFFF}]*";
 
-    private static final Pattern CONTROL_CHAR = Pattern.compile("[\\x00-\\x1F\\x7F]");
+    /** For {@code @Pattern}, the new name of a file: also no quote (see isUnsafeFileName), no / or \, not only dots. */
+    public static final String FILE_NAME = "(?!\\.+$)[^\\x00-\\x1F\\x7F\\x{D800}-\\x{DFFF}\"/\\\\]*";
+
+    private static final Pattern CONTROL_CHAR = Pattern.compile("[\\x00-\\x1F\\x7F\\x{D800}-\\x{DFFF}]");
 
     private InputRules() {
     }

@@ -495,12 +495,14 @@ class SessionListTests {
         assertThat(bob.status("GET", "/files/" + id)).isEqualTo(404);                              // not Bob's: no event for anybody
         assertThat(bob.status("DELETE", "/files/" + id)).isEqualTo(404);
         assertThat(alice.status("GET", "/files/" + id)).isEqualTo(200);
+        assertThat(alice.send("PUT", "/files/" + id + "/name", "{\"name\":\"new-private-name\"}").statusCode()).isEqualTo(204);
+        assertThat(alice.send("PUT", "/files/" + id + "/name", "{\"name\":\"\"}").statusCode()).isEqualTo(400);   // refused: no event
         assertThat(alice.status("DELETE", "/files/" + id)).isEqualTo(204);
         assertThat(alice.status("DELETE", "/files/" + id)).isEqualTo(404);                         // already gone
 
-        assertThat(types(activity(alice, "?kind=FILES"))).containsExactly("FILE_DELETED", "FILE_DOWNLOADED", "FILE_UPLOADED");
+        assertThat(types(activity(alice, "?kind=FILES"))).containsExactly("FILE_DELETED", "FILE_RENAMED", "FILE_DOWNLOADED", "FILE_UPLOADED");
         assertThat(types(activity(bob, "?kind=FILES"))).isEmpty();
-        assertThat(jdbc.queryForList("select * from audit_events").toString()).doesNotContain("medical-results", id);
+        assertThat(jdbc.queryForList("select * from audit_events").toString()).doesNotContain("medical-results", "new-private-name", id);
     }
 
     @Test

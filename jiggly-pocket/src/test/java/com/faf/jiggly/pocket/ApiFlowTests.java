@@ -361,7 +361,7 @@ class ApiFlowTests {
     }
 
     @Test
-    void listContainsOnlyIdTitleDescriptionAndCreatedAt() throws Exception {
+    void listContainsOnlyHarmlessFields() throws Exception {
         var client = newClient();
         var email = uniqueEmail();
         var userId = extractId(register(client, email, PASSWORD));
@@ -377,7 +377,8 @@ class ApiFlowTests {
         for (var entry : list) {
             var fields = new ArrayList<String>();
             entry.propertyNames().forEach(fields::add);
-            assertThat(fields).containsExactlyInAnyOrder("id", "title", "description", "createdAt");
+            assertThat(fields).containsExactlyInAnyOrder("id", "title", "description", "createdAt", "favourite");
+            assertThat(entry.get("favourite").asBoolean()).isFalse();   // a new file has no star
             assertThat(Instant.parse(entry.get("createdAt").asString())).isBefore(Instant.now().plusSeconds(1));
         }
         // newest first: b.txt (no description) then a.txt; empty description is sent as null
@@ -1013,5 +1014,153 @@ class ApiFlowTests {
         assertThat(response.statusCode()).isEqualTo(201);
         assertThat(checked[0]).isTrue();
         assertThat(seen).isEmpty();
+    }
+
+    // ---------- favourites (RF.2) ----------
+
+    private HttpResponse<byte[]> put(HttpClient client, String path, String json, String csrfToken) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(url(path))).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(json));
+        if (csrfToken != null) {
+            request.header("X-XSRF-TOKEN", csrfToken);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private HttpClient loggedIn() throws Exception {
+        var client = newClient();
+        var email = uniqueEmail();
+        register(client, email, PASSWORD);
+        login(client, email, PASSWORD);
+        return client;
+    }
+
+    /** The titles of the files with a star. */
+    private List<String> favourites(HttpClient client) throws Exception {
+        return json(get(client, "/files")).valueStream().filter(file -> file.get("favourite").asBoolean())
+                .map(file -> file.get("title").asString()).toList();
+    }
+
+    @Test
+    void ownerSetsAndRemovesAStar() throws Exception {
+        var alice = loggedIn();
+        var id = extractId(upload(alice, "a.txt", "data".getBytes()));
+        upload(alice, "b.txt", "data".getBytes());
+        var token = csrfToken(alice);
+
+        for (int i = 0; i < 2; i++) {   // the second time changes nothing and is not an error
+            var response = put(alice, "/files/" + id + "/favourite", "{\"favourite\":true}", token);
+            assertThat(response.statusCode()).isEqualTo(204);
+            assertThat(response.body()).isEmpty();
+            assertThat(favourites(alice)).containsExactly("a.txt");
+        }
+
+        assertThat(put(alice, "/files/" + id + "/favourite", "{\"favourite\":false}", token).statusCode()).isEqualTo(204);
+        assertThat(favourites(alice)).isEmpty();
+        assertThat(body(get(alice, "/files/" + id))).isEqualTo("data");   // the file itself is untouched
+    }
+
+    @Test
+    void nobodyCanChangeTheStarOfSomebodyElsesFile() throws Exception {
+        var alice = loggedIn();
+        var bob = loggedIn();
+        var id = extractId(upload(alice, "a.txt", "data".getBytes()));
+        put(alice, "/files/" + id + "/favourite", "{\"favourite\":true}", csrfToken(alice));
+
+        for (var target : List.of(id, UUID.randomUUID().toString(), "abc", "%27%20or%201=1")) {
+            var response = put(bob, "/files/" + target + "/favourite", "{\"favourite\":false}", csrfToken(bob));
+            assertThat(response.statusCode()).as(target).isEqualTo(404);   // the same answer for all of them
+            assertThat(body(response)).isEqualTo("{\"error\":\"Not found\"}");
+        }
+        assertThat(favourites(alice)).containsExactly("a.txt");
+    }
+
+    @Test
+    void starNeedsLoginCsrfTokenAndAValue() throws Exception {
+        var alice = loggedIn();
+        var path = "/files/" + extractId(upload(alice, "a.txt", "data".getBytes())) + "/favourite";
+        var stranger = newClient();
+
+        assertThat(put(stranger, path, "{\"favourite\":true}", csrfToken(stranger)).statusCode()).isEqualTo(401);
+        assertThat(put(alice, path, "{\"favourite\":true}", null).statusCode()).isEqualTo(403);
+        for (var json : List.of("{}", "{\"favourite\":null}", "{\"favourite\":\"maybe\"}", "")) {
+            assertThat(put(alice, path, json, csrfToken(alice)).statusCode()).as(json).isEqualTo(400);
+        }
+        assertThat(body(put(alice, path, "{}", csrfToken(alice)))).isEqualTo("{\"error\":\"favourite is required\"}");
+        assertThat(favourites(alice)).isEmpty();
+    }
+
+    // ---------- rename (RF.3) ----------
+
+    private HttpResponse<byte[]> rename(HttpClient client, String id, String jsonName) throws Exception {
+        return put(client, "/files/" + id + "/name", "{\"name\":" + jsonName + "}", csrfToken(client));
+    }
+
+    @Test
+    void ownerRenamesAFileAndTheEndingStays() throws Exception {
+        var alice = loggedIn();
+        var id = extractId(upload(alice, "scan001.txt", "data".getBytes(), "my notes", csrfToken(alice)));
+
+        var response = rename(alice, id, "\"contract.pdf\"");
+
+        assertThat(response.statusCode()).isEqualTo(204);
+        assertThat(response.body()).isEmpty();
+        assertThat(titles(json(get(alice, "/files")))).containsExactly("contract.pdf.txt");
+        assertThat(json(get(alice, "/files")).get(0).get("description").asString()).isEqualTo("my notes");
+        var download = get(alice, "/files/" + id);
+        assertThat(body(download)).isEqualTo("data");
+        assertThat(download.headers().firstValue("Content-Disposition").orElseThrow()).contains("contract.pdf.txt").doesNotContain("scan001");
+        assertThat(download.headers().firstValue("Content-Type")).contains("application/octet-stream");
+    }
+
+    @Test
+    void nobodyCanRenameSomebodyElsesFile() throws Exception {
+        var alice = loggedIn();
+        var bob = loggedIn();
+        var id = extractId(upload(alice, "a.txt", "data".getBytes()));
+
+        for (var target : List.of(id, UUID.randomUUID().toString(), "abc")) {
+            var response = rename(bob, target, "\"hacked\"");
+            assertThat(response.statusCode()).as(target).isEqualTo(404);
+            assertThat(body(response)).isEqualTo("{\"error\":\"Not found\"}");
+        }
+        assertThat(rename(bob, id, "\"" + "x".repeat(253) + "\"").statusCode()).isEqualTo(404);   // no hint at the ending's length either
+        assertThat(titles(json(get(alice, "/files")))).containsExactly("a.txt");
+    }
+
+    @Test
+    void badNamesAreRefusedAndChangeNothing() throws Exception {
+        var alice = loggedIn();
+        var id = extractId(upload(alice, "a.txt", "data".getBytes()));
+
+        for (var name : List.of("null", "\"\"", "\"   \"", "\".txt\"", "\"..\"", "\"../../etc/passwd\"", "\"a\\\\b\"", "\"a\\\"b\"",
+                "\"a\\u0000b\"", "\"a\\nb\"", "\"a\\ud83d\"", "\"" + "x".repeat(252) + "\"", "\"" + "x".repeat(300) + "\"", "{}", "[]")) {
+            var response = rename(alice, id, name);
+            assertThat(response.statusCode()).as(name).isEqualTo(400);
+            assertThat(body(response)).as(name).startsWith("{\"error\":\"");
+        }
+        assertThat(put(alice, "/files/" + id + "/name", "{}", csrfToken(alice)).statusCode()).isEqualTo(400);
+        assertThat(put(alice, "/files/" + id + "/name", "{\"name\":\"b\"}", null).statusCode()).isEqualTo(403);
+        assertThat(titles(json(get(alice, "/files")))).containsExactly("a.txt");
+    }
+
+    @Test
+    void specialCharactersInANameStayPlainData() throws Exception {
+        var alice = loggedIn();
+        var id = extractId(upload(alice, "a.txt", "data".getBytes()));
+
+        for (var name : List.of("<img src=x onerror=alert(1)>", "'; drop table documents; --", "\u0414\u043e\u0433\u043e\u0432\u043e\u0440 \u2116 5", "party \ud83c\udf89")) {
+            assertThat(rename(alice, id, "\"" + name + "\"").statusCode()).as(name).isEqualTo(204);
+            assertThat(titles(json(get(alice, "/files")))).containsExactly(name + ".txt");
+            assertThat(get(alice, "/files/" + id).statusCode()).isEqualTo(200);
+        }
+    }
+
+    /** Half of an emoji is no valid text: it would be stored as "?", so something else than what was sent. */
+    @Test
+    void brokenCharactersAreAClientErrorEverywhere() throws Exception {
+        var client = newClient();
+        assertThat(postJson(client, "/auth/register", "{\"email\":\"a\\ud83d@test.com\",\"password\":\"" + PASSWORD + "\"}").statusCode()).isEqualTo(400);
+        assertThat(postJson(client, "/auth/login", "{\"email\":\"a\\ud83d@test.com\",\"password\":\"" + PASSWORD + "\"}").statusCode()).isEqualTo(400);
     }
 }

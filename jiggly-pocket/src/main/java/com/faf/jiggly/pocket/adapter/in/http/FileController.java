@@ -4,8 +4,12 @@ import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.model.DocumentDraft;
 import com.faf.jiggly.pocket.domain.port.FileStorage;
 import com.faf.jiggly.pocket.domain.usecase.DocumentService;
+import com.faf.jiggly.pocket.domain.usecase.FileName;
 import com.faf.jiggly.pocket.domain.usecase.FileValidator;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
@@ -21,6 +25,8 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -63,16 +69,16 @@ public class FileController {
     }
 
     /**
-     * One entry of GET /files. Only these four fields are ever sent: never {@code path} (the stored
+     * One entry of GET /files. Only these five fields are ever sent: never {@code path} (the stored
      * file name) or the owner id. {@code description} is always present, {@code null} when there is none.
      */
-    public record FileListItem(String id, String title, String description, Instant createdAt) {}
+    public record FileListItem(String id, String title, String description, Instant createdAt, boolean favourite) {}
 
     /** The logged-in user's files, newest first. The owner comes from the session, never from the request. */
     @GetMapping
     public List<FileListItem> list(@AuthenticationPrincipal AuthenticatedUser user) {
         return documentService.listDocuments(user.userId()).stream()
-                .map(d -> new FileListItem(d.id().toString(), d.title(), d.description().orElse(null), d.createdAt()))
+                .map(d -> new FileListItem(d.id().toString(), d.title(), d.description().orElse(null), d.createdAt(), d.favourite()))
                 .toList();
     }
 
@@ -174,6 +180,34 @@ public class FileController {
         return ResponseEntity.noContent().build();
     }
 
+    /** Only the name: the server adds the ending of the old name itself, so there is no way to change it. */
+    public record RenameRequest(
+            @NotBlank(message = "Name is required")
+            @Size(max = MAX_TITLE_LENGTH, message = "File name must be at most " + MAX_TITLE_LENGTH + " characters")
+            @Pattern(regexp = InputRules.FILE_NAME, message = "Name must not contain quotes, slashes or control characters")
+            String name) {}
+
+    /** 204; 400 for a name that can't be used; same 404 as download for unknown and other people's files. */
+    @PutMapping("/{id}/name")
+    public ResponseEntity<?> rename(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                    @Valid @RequestBody RenameRequest body, HttpServletRequest request) {
+        UUID documentId;
+        try {
+            documentId = UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            return notFound();
+        }
+        try {
+            if (!documentService.renameDocument(user.userId(), documentId, body.name())) {
+                return notFound();
+            }
+        } catch (FileName.InvalidNameException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));   // our own fixed messages
+        }
+        auditTrail.add(AuditEventType.FILE_RENAMED, user.userId(), request);
+        return ResponseEntity.noContent().build();
+    }
+
     private static ResponseEntity<Map<String, String>> notFound() {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Not found"));
     }
@@ -186,4 +220,24 @@ public class FileController {
         var name = original.substring(Math.max(original.lastIndexOf('/'), original.lastIndexOf('\\')) + 1);
         return name.isBlank() ? "unnamed" : name;
     }
+
+    /** {@code Boolean}, not {@code boolean}: a missing value must be a 400, not silently "false". */
+    public record FavouriteRequest(@NotNull(message = "favourite is required") Boolean favourite) {}
+
+    /** Sets or removes the star: 204, also if nothing changed. Same 404 as download for unknown and other people's files. */
+    @PutMapping("/{id}/favourite")
+    public ResponseEntity<?> setFavourite(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                          @Valid @RequestBody FavouriteRequest request) {
+        UUID documentId;
+        try {
+            documentId = UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            return notFound();
+        }
+        if (!documentService.setFavourite(user.userId(), documentId, request.favourite())) {
+            return notFound();
+        }
+        return ResponseEntity.noContent().build();
+    }
+
 }

@@ -43,6 +43,25 @@ public class DocumentService {
         return documentRepository.findByOwner(owner);
     }
 
+    /** Sets or removes the star of one of the owner's files. False: no such file, or somebody else's. */
+    public boolean setFavourite(UserId owner, UUID id, boolean favourite) {
+        return documentRepository.setFavourite(owner, id, favourite);
+    }
+
+    /**
+     * Gives one of the owner's files a new name; the ending always stays (see {@link FileName}). False: no such file, or
+     * somebody else's.
+     *
+     * @throws FileName.InvalidNameException the name can't be used; only for the owner, so it says nothing about other people's files
+     */
+    public boolean renameDocument(UserId owner, UUID id, String wantedName) {
+        var document = documentRepository.findById(id).filter(d -> d.userId().equals(owner));
+        if (document.isEmpty()) {
+            return false;
+        }
+        return documentRepository.rename(owner, id, FileName.renamed(document.get().title(), wantedName));
+    }
+
     /**
      * Deletes one of the owner's documents: first the database row, then the encrypted file.
      *

@@ -67,5 +67,13 @@ public class DocumentRepositoryAdapter implements DocumentRepository {
                         SpringDataDocumentRepository.FileCount::getFiles));
     }
 
+    @Override
+    public boolean setFavourite(UserId owner, UUID id, boolean favourite) {
+        return jpa.setFavourite(id, owner.id(), favourite) == 1;
+    }
 
+    @Override
+    public boolean rename(UserId owner, UUID id, String title) {
+        return jpa.rename(id, owner.id(), title) == 1;
+    }
 }

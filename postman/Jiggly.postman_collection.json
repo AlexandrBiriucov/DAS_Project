@@ -583,7 +583,7 @@
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
                   "pm.test('Only id, title, description, createdAt', () => {",
-                  "  pm.response.json().forEach(f => pm.expect(Object.keys(f)).to.have.members(['id', 'title', 'description', 'createdAt']));",
+                  "  pm.response.json().forEach(f => pm.expect(Object.keys(f)).to.have.members(['id', 'title', 'description', 'createdAt', 'favourite']));",
                   "});"
                 ]
               }

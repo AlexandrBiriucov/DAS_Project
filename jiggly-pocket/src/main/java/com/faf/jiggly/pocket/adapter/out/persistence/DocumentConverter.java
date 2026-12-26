@@ -23,7 +23,8 @@ public class DocumentConverter {
                 document.path(),
                 document.description().orElse(null));
     }
-
+ 
+    
     public Document toDomain(DocumentJpaEntity entity) {
         return new Document(
                 entity.getId(),
@@ -39,6 +40,7 @@ public class DocumentConverter {
                 entity.getId(),
                 entity.getTitle(),
                 Optional.ofNullable(entity.getDescription()),
-                entity.getCreatedAt());
+                entity.getCreatedAt(),
+                entity.isFavourite());
     }
 }

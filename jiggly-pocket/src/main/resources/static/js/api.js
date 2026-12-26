@@ -195,7 +195,7 @@ export const api = {
      */
     listActivity: (kind, page) => request("GET", `/auth/activity?${eventQuery(kind, page)}`),
 
-    /** [{id, title, description, createdAt}], newest first. */
+    /** [{id, title, description, createdAt, favourite}], newest first. */
     listFiles: () => request("GET", "/files"),
 
     /** onProgress(0..1) is called while the bytes are sent. */

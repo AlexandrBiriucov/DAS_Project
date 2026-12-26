@@ -27,6 +27,7 @@ public enum AuditEventType {
     FILE_UPLOADED,
     /** Also for the preview: the server can't tell looking from saving. */
     FILE_DOWNLOADED,
+    FILE_RENAMED,
     FILE_DELETED;
 
     /** The tabs of "Recent activity". */
@@ -34,7 +35,7 @@ public enum AuditEventType {
 
     public Kind kind() {
         return switch (this) {
-            case FILE_UPLOADED, FILE_DOWNLOADED, FILE_DELETED -> Kind.FILES;
+            case FILE_UPLOADED, FILE_DOWNLOADED, FILE_RENAMED, FILE_DELETED -> Kind.FILES;
             default -> Kind.ACCOUNT;
         };
     }
