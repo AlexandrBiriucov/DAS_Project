@@ -26,6 +26,9 @@ docker version     # must show a "Server" part: Docker Desktop is running
 ## 1. One-time setup on a new machine: the `.env` file
 
 `.env` holds the secrets. It is in `.gitignore`, so it is never committed: everyone creates their own.
+**Keep a copy of this file in a safe place (e.g. a password manager).** Without `JIGGLY_ENCRYPTION_KEY` nobody can ever open
+the uploaded files again, not even with the database.
+
 It needs **these 4 values** (the first admin is optional, see below):
 
 | Variable | Value |
@@ -150,6 +153,22 @@ a HIGH or CRITICAL vulnerability **that already has a fix**. The tables at the e
 
 Docker on your PC keeps old build steps. To get the newest updates in your local image:
 `docker compose build --pull --no-cache jiggly-pocket`
+
+### Images for the server (D.2)
+
+After every merge into `main`, the job **publish-images** (in `ci.yml`, after `build-and-test`) builds the app and nginx
+images, scans them and stores them on GitHub. See them on the repository page on the right under **Packages**. After the very
+first run open each package → **Package settings** and check that it is **Public** (otherwise the server can't download it).
+
+Try the server setup on your PC (downloads instead of building; stop the normal one first with `docker compose down`,
+never with `-v`):
+
+```powershell
+docker compose -f compose.yaml -f compose.server.yaml pull
+docker compose -f compose.yaml -f compose.server.yaml up -d
+```
+Go back to an older version: `JIGGLY_VERSION=<hash of the commit>` in `.env`, then the same `up -d`. Afterwards the normal way
+again with `docker compose up --build -d`.
 
 ### `main` is protected
 
@@ -615,7 +634,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 | Pages without login | log out, open `/files.html` | redirected to the login page; `/files` and `/auth/me` answer 401 |
 | Nothing stored in the browser | F12 → Application → Local/Session Storage | empty; the session cookie is HttpOnly (JS can't read it) |
 | Session cookie hidden from JS | F12 → Console: `document.cookie` | only `XSRF-TOKEN` and the display choices (`theme`, `motion`, `sound`, `hover`, `volume`), never `JSESSIONID` |
-| HTML in the email (5.8) | register `"<img src=x onerror=alert(1)>"@x58.com` with curl or Postman (the server accepts quoted emails, see Known limitations), log in with F12 → Console: `(await import('/js/api.js')).api.login('"<img src=x onerror=alert(1)>"@x58.com','password123')` (the login form's email field refuses quotes), open `/files.html` | the email in the menu is shown as text |
+| HTML in the email (5.8, D.1) | register `"<img src=x onerror=alert(1)>"@x58.com` with curl or Postman | 400 `Invalid email`. An account from before D.1 with such an address is still shown as plain text |
 | CSP as second layer (5.8) | F12 → Console on `/files.html`: `const d=document.createElement('div');d.innerHTML='<img src=/x onerror=alert(1)>';document.body.append(d)` (the unsafe way, on purpose) | **no alert**; the Console shows a CSP error "Refused to execute inline event handler": even if HTML slipped in, its code would not run |
 | Back after logout (5.8) | log in, open My files, **Log out**, press the browser's **Back** button | the login page again, never the old file list (pages are `no-store`, so the browser reloads them, gets 401, goes to login) |
 | Shown password goes back to dots (UX.1) | type a password, click **Show**, then submit (a wrong password is fine) | the field is a password field again (dots, button says **Show**) before anything is sent; on login the field is also emptied |
@@ -858,7 +877,7 @@ design).
 
 | Field | Rule |
 |---|---|
-| email | valid format, max 254 characters |
+| email | a plain address like `alice@test.com`, max 254 characters (only checked for new accounts) |
 | password | 8–128 characters **and** at most 72 bytes (BCrypt limit; 72 ASCII characters) |
 | description | max 500 characters |
 | file name (title) | max 255 characters |
@@ -870,9 +889,9 @@ design).
 - The app connects as the database owner (`POSTGRES_USER`); a separate low-privilege role would be extra hardening.
 - The database volume is not encrypted (emails, hashes, file names readable on the Docker host; file contents are encrypted).
 - The certificate is self-signed (browser warning) until the deployment with a real domain. Mode A (port 8080) is plain HTTP, only for development.
-- The email check is loose: quoted emails like `"<img src=x onerror=alert(1)>"@x58.com` are accepted (shown as plain
-  text, harmless). Such users can't log in through the web form (the browser's email field refuses quotes), only
-  through the API. Stricter email rule: Phase 7.
+- New accounts need a plain email address like `alice@test.com`: `bob@test.com'`, `bob@localhost` or `"<b>"@x.com` → "Invalid email".
+  Nobody checks that the address belongs to the user (no mails are sent). An odd address from an older account can still log in,
+  but only through the API: the browser's email field refuses quotes.
 - `js/lib/qrcodegen.js` is a copied third-party file: nothing warns automatically about new versions or security
   problems; check the author's page now and then (it only computes squares: no network, no DOM).
 

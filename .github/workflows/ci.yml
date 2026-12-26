@@ -9,7 +9,7 @@ permissions:
 
 concurrency:               # a new push cancels the still-running check of the old one
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}   # but never while main publishes its images
 
 jobs:
   build-and-test:
@@ -43,3 +43,67 @@ jobs:
           name: test-reports
           path: jiggly-pocket/target/surefire-reports/
           retention-days: 7
+
+  # After a merge: the finished images for the server (compose.server.yaml). Runs only on main and only if the tests above
+  # were green. The images are public like the code: nothing secret may ever be inside, secrets come from .env at the start.
+  publish-images:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write        # only this job may store images
+
+    env:
+      REGISTRY: ghcr.io/alexandrbiriucov
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # tagged with the commit, so every version can be found again (the way back if a new one is broken)
+      - name: Build the images
+        run: |
+          for name in jiggly-pocket jiggly-nginx; do
+            file=$([ "$name" = jiggly-nginx ] && echo nginx/Dockerfile || echo jiggly-pocket/Dockerfile)
+            docker build -f "$file" -t "$REGISTRY/$name:$GITHUB_SHA" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          done
+
+      # exactly these images go to the server, so exactly these are scanned; a finding stops everything below
+      - name: Scan the app image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: ghcr.io/alexandrbiriucov/jiggly-pocket:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Scan the nginx image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: ghcr.io/alexandrbiriucov/jiggly-nginx:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      # GITHUB_TOKEN is made by GitHub for this one run and worthless afterwards: no password of ours is needed
+      - name: Log in to GitHub's image store
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # "main" moves only when both images are stored, so the server never sees half a version
+      - name: Store the images
+        run: |
+          for name in jiggly-pocket jiggly-nginx; do docker push "$REGISTRY/$name:$GITHUB_SHA"; done
+          for name in jiggly-pocket jiggly-nginx; do
+            docker tag "$REGISTRY/$name:$GITHUB_SHA" "$REGISTRY/$name:main"
+            docker push "$REGISTRY/$name:main"
+          done

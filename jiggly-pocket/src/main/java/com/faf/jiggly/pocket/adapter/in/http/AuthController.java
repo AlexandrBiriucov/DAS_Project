@@ -1,6 +1,7 @@
 package com.faf.jiggly.pocket.adapter.in.http;
 
 import com.faf.jiggly.pocket.domain.model.AuditEventType;
+import com.faf.jiggly.pocket.domain.usecase.EmailRule;
 import com.faf.jiggly.pocket.domain.usecase.LoginThrottle;
 import com.faf.jiggly.pocket.domain.usecase.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -58,7 +59,7 @@ public class AuthController {
 
     public record RegisterRequest(
             @NotBlank(message = "Email is required")
-            @Email(message = "Invalid email")
+            @Email(regexp = EmailRule.PATTERN, message = "Invalid email")
             @Size(max = 254, message = "Email must be at most 254 characters")
             @Pattern(regexp = InputRules.NO_CONTROL_CHARS, message = "Email must not contain control characters")
             String email,
