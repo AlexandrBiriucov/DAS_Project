@@ -471,4 +471,56 @@ class SessionListTests {
             assertThat(response.body()).isEqualTo("{\"error\":\"" + c.error() + "\"}");
         }
     }
+
+    // ---------- file actions in the activity (F.3) ----------
+
+    private HttpResponse<String> upload(Browser browser, String fileName, String content) throws Exception {
+        return browser.client.send(HttpRequest.newBuilder(browser.uri("/files/upload")).header("User-Agent", browser.userAgent)
+                .header("X-XSRF-TOKEN", browser.cookie("XSRF-TOKEN")).header("Content-Type", "multipart/form-data; boundary=b")
+                .POST(HttpRequest.BodyPublishers.ofString("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                        + fileName + "\"\r\n\r\n" + content + "\r\n--b--\r\n")).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static List<String> types(JsonNode page) {
+        return page.get("events").valueStream().map(event -> event.get("type").asString()).toList();
+    }
+
+    @Test
+    void fileActionsAreRecordedWithoutSayingWhichFile() throws Exception {
+        var alice = logIn(newUser(), FIREFOX);
+        var bob = logIn(newUser(), PHONE);
+
+        var id = JSON.readTree(upload(alice, "medical-results.txt", "private").body()).get("id").asString();
+        assertThat(upload(alice, "fake.png", "not a picture").statusCode()).isEqualTo(415);        // refused: no event
+        assertThat(bob.status("GET", "/files/" + id)).isEqualTo(404);                              // not Bob's: no event for anybody
+        assertThat(bob.status("DELETE", "/files/" + id)).isEqualTo(404);
+        assertThat(alice.status("GET", "/files/" + id)).isEqualTo(200);
+        assertThat(alice.status("DELETE", "/files/" + id)).isEqualTo(204);
+        assertThat(alice.status("DELETE", "/files/" + id)).isEqualTo(404);                         // already gone
+
+        assertThat(types(activity(alice, "?kind=FILES"))).containsExactly("FILE_DELETED", "FILE_DOWNLOADED", "FILE_UPLOADED");
+        assertThat(types(activity(bob, "?kind=FILES"))).isEmpty();
+        assertThat(jdbc.queryForList("select * from audit_events").toString()).doesNotContain("medical-results", id);
+    }
+
+    @Test
+    void activityTabsFilterBeforeThePagesAreMade() throws Exception {
+        var alice = newUser();
+        var laptop = logIn(alice, FIREFOX);
+        upload(laptop, "a.txt", "text");
+        addEvents(alice, 1, 25);   // newer than the upload, so on the first page of "all" it isn't visible
+
+        assertThat(types(activity(laptop, ""))).hasSize(20).doesNotContain("FILE_UPLOADED");
+        var files = activity(laptop, "?kind=FILES");
+        assertThat(types(files)).containsExactly("FILE_UPLOADED");
+        assertThat(files.get("total").asInt()).isEqualTo(1);
+        assertThat(files.get("totalPages").asInt()).isEqualTo(1);
+        var account = activity(laptop, "?kind=ACCOUNT&page=1");
+        assertThat(types(account)).hasSize(7).doesNotContain("FILE_UPLOADED").endsWith("LOGIN", "REGISTERED");
+        assertThat(account.get("total").asInt()).isEqualTo(27);
+
+        for (var bad : List.of("SHARING", "files", "%27%20or%201=1")) {
+            assertThat(laptop.status("GET", "/auth/activity?kind=" + bad)).as(bad).isEqualTo(400);
+        }
+    }
 }

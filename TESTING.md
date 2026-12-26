@@ -519,13 +519,10 @@ Then, as Alice: the next click or reload leads to the login page. Correct passwo
 password → `Invalid credentials` like for everyone. After `/unlock` she can log in again (the old session stays ended)
 and her files are still there.
 
-Security events of all accounts, as admin: log in once with a wrong password in another browser, then
-
-```js
-console.table((await (await fetch('/admin/events')).json()).events)
-```
-Newest first, 20 per page (`?page=1`). Only failed or refused attempts and what admins did (`doneBy`): normal logins and
-logouts of other people are not shown. No `email`: a failed login with an unknown email. As a normal user → 403.
+Security events of all accounts, as admin: log in once with a wrong password in another browser, then menu **Security log**.
+Only failed or refused attempts and what admins did: normal logins, logouts and file actions of other people are not shown.
+"Unknown account": a failed login with an email that isn't registered. An admin without 2FA sees the text of the server with
+a link to Settings. As a normal user `(await fetch('/admin/events')).status` → 403.
 
 The role is read from the database on every request. To see it, stay logged in as Alice, run
 `docker compose exec postgres psql -U jiggly -d jiggly -c "update users set role = 'ADMIN' where email = 'alice@test.com';"`
@@ -653,14 +650,10 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "select e.created_at, u
 The emails come from `users`; the log itself holds only ids. An empty account: failed login with an unknown email.
 `done_by` is filled only if an admin did it.
 
-Recent activity: the same log, but only the user's own events (no page yet, log in and use F12 → Console):
-
-```js
-const a = await (await fetch('/auth/activity?page=0')).json();
-console.table(a.events); a.total + ' events, ' + a.totalPages + ' pages'
-```
-Newest first, 20 per page. `byAdmin` is true if an admin did it (e.g. locked the account); it never says which admin.
-`?page=-1` → 400 "Page must not be negative", after logging out → 401. Log in as somebody else → only their events.
+Recent activity: the same log, but only the user's own events: menu **Recent**. Upload, open and delete a file, type a wrong
+password once at the login: each is a new line, newest first, 20 per page. The tabs show only logins and security, or only
+files (never a file name). "By an admin" if an admin did it; it never says which admin. In the console
+`(await fetch('/auth/activity?kind=FILES')).json()`; `?page=-1` → 400 "Page must not be negative", after logging out → 401. Log in as somebody else → only their events.
 
 Time limits: 30 minutes without a request, 12 hours in any case. To see the 12 hours without waiting, log in as Alice
 and make her login older, then reload the page → login page:

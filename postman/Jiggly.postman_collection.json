@@ -589,6 +589,78 @@
               }
             }
           ]
+        },
+        {
+          "name": "Recent activity: only files",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity?kind=FILES",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "FILES"
+                }
+              ]
+            },
+            "description": "Upload and download from above are recorded, but never which file."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('The download is on top', () => pm.expect(pm.response.json().events[0].type).to.eql('FILE_DOWNLOADED'));",
+                  "pm.test('No file name', () => pm.expect(Object.keys(pm.response.json().events[0]).sort()).to.eql(['browser', 'byAdmin', 'createdAt', 'system', 'type']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: recent activity with an unknown kind -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity?kind=SHARING",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "SHARING"
+                }
+              ]
+            },
+            "description": "Only the fixed names are accepted."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

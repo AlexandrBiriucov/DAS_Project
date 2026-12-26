@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.Locale;
+import java.util.Optional;
 
 
 @Service
@@ -41,8 +42,8 @@ public class AdminService {
                 documentRepository.numberOfFiles(), auditLog.failedLoginsLastDay());
     }
 
-    public SecurityEventPage securityEvents(int page) {
-        return auditLog.securityEvents(page);
+    public SecurityEventPage securityEvents(Optional<AuditLog.AdminView> view, int page) {
+        return auditLog.securityEvents(view, page);
     }
 
     /** Emails are stored in lower case (UserService), so the search text must be too. */

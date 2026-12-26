@@ -35,43 +35,11 @@ const trash = [
     { id: "t3", title: "invoice-november.pdf", deletedAt: ago(10 * DAY), daysLeft: 20 },
 ];
 
-// ---------- account ----------
-
-const events = [
-    { kind: "sharing", icon: "share", text: "You shared thesis-draft.pdf with bob@example.com", at: ago(40) },
-    { kind: "sharing", icon: "share", text: "bob@example.com shared lab-4-report.pdf with you", at: ago(130) },
-    { kind: "files", icon: "upload", text: "You uploaded team-photo.jpg", at: ago(220) },
-    { kind: "logins", icon: "device", text: "Login from Chrome, Windows", at: ago(230) },
-    { kind: "logins", icon: "alert", text: "Wrong password, login refused (Firefox, Linux)", at: ago(DAY + 60), bad: true },
-    { kind: "files", icon: "trash", text: "You deleted blurry-photo.jpg", at: ago(4 * DAY) },
-];
-
-// ---------- admin ----------
-
-const users = [
-    ["alice@example.com", "USER", true, false, 14], ["admin@example.com", "ADMIN", true, false, 0],
-    ["bob@example.com", "USER", false, false, 6], ["carol@example.com", "USER", true, false, 21],
-    ["dave@example.com", "USER", false, false, 0], ["mallory@example.com", "USER", false, true, 2],
-].map(([email, role, twoFactorEnabled, locked, fileCount], i) =>
-    ({ id: `u${i}`, email, role, twoFactorEnabled, locked, fileCount, createdAt: ago((i + 3) * 5 * DAY) }));
-const securityLog = [
-    { at: ago(12), event: "Account locked", account: "mallory@example.com", from: "admin@example.com", kind: "admin", ok: true },
-    { at: ago(14), event: "Wrong password", account: "mallory@example.com", from: "Firefox, Linux", kind: "logins", ok: false },
-    { at: ago(16), event: "Wrong 2FA code", account: "alice@example.com", from: "Chrome, Windows", kind: "logins", ok: false },
-    { at: ago(230), event: "Login", account: "alice@example.com", from: "Chrome, Windows", kind: "logins", ok: true },
-    { at: ago(DAY), event: "2FA turned on", account: "carol@example.com", from: "Safari, iPhone", kind: "account", ok: true },
-];
-
 function removeFrom(list, id) {
     const at = list.findIndex((entry) => entry.id === id);
     if (at >= 0) {
         list.splice(at, 1);
     }
-    return answer(null);
-}
-
-function setLocked(id, locked) {
-    users.find((user) => user.id === id).locked = locked;
     return answer(null);
 }
 
@@ -120,21 +88,5 @@ export const demo = {
         return answer(null);
     },
 
-    listEvents: () => answer(events),
     storage: () => answer({ usedMb: 120, limitMb: 500 }),
-
-    // same names and results as the real admin requests in js/api.js; used only to show the page to non-admins
-    adminStats: () => answer({
-        users: users.length,
-        locked: users.filter((user) => user.locked).length,
-        withTwoFactor: users.filter((user) => user.twoFactorEnabled).length,
-        files: users.reduce((sum, user) => sum + user.fileCount, 0),
-    }),
-    adminUsers: (search) => {
-        const found = users.filter((user) => user.email.includes(search.toLowerCase()));
-        return answer({ users: found, page: 0, totalPages: 1, totalUsers: found.length });
-    },
-    lockUser: (id) => setLocked(id, true),
-    unlockUser: (id) => setLocked(id, false),
-    listSecurityLog: () => answer(securityLog),
 };

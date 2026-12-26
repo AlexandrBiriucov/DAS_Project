@@ -2,6 +2,7 @@
 package com.faf.jiggly.pocket.adapter.in.http; // Your web adapter package
 
 import com.faf.jiggly.pocket.domain.usecase.AdminService;
+import com.faf.jiggly.pocket.domain.usecase.AuditLog;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Max;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
+import java.util.Optional;
 
 
 
@@ -69,13 +71,14 @@ public class AdminController {
         return adminService.users(search, page);
     }
 
-    /** Failed attempts and admin actions of all accounts, newest first. */
+    /** Failed attempts and admin actions of all accounts, newest first. {@code kind}: FAILED or ADMIN, without it both. */
     @GetMapping("/events")
-    public SecurityEventPage events(@RequestParam(defaultValue = "0")
+    public SecurityEventPage events(@RequestParam(required = false) AuditLog.AdminView kind,
+                                    @RequestParam(defaultValue = "0")
                                     @Min(value = 0, message = "Page must not be negative")
                                     @Max(value = 1_000_000, message = "Page is too large")
                                     int page) {
-        return adminService.securityEvents(page);
+        return adminService.securityEvents(Optional.ofNullable(kind), page);
     }
 
     @PostMapping("/users/{id}/lock")

@@ -242,7 +242,7 @@ class RoleAccessTests {
         for (var authorities : List.of(AuthorityUtils.createAuthorityList("ROLE_ADMIN"), AuthorityUtils.NO_AUTHORITIES)) {
             SecurityContextHolder.getContext().setAuthentication(
                     UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities));
-            assertThatThrownBy(() -> fileController.download(principal, UUID.randomUUID().toString()))
+            assertThatThrownBy(() -> fileController.download(principal, UUID.randomUUID().toString(), null))
                     .isInstanceOf(AccessDeniedException.class);
         }
     }
@@ -610,7 +610,7 @@ class RoleAccessTests {
         // past SecurityConfig: only @PreAuthorize is left
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 new AuthenticatedUser(UUID.randomUUID().toString()), null, AuthorityUtils.createAuthorityList("ROLE_USER")));
-        assertThatThrownBy(() -> adminController.events(0)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> adminController.events(null, 0)).isInstanceOf(AccessDeniedException.class);
     }
 
     @Test
@@ -657,6 +657,16 @@ class RoleAccessTests {
         assertThat(events(admin, 0).get("events").valueStream().map(e -> e.get("type").asString())).containsExactlyInAnyOrder(
                 "LOGIN_FAILED", "LOGIN_CODE_FAILED", "LOGIN_REFUSED_LOCKED", "PASSWORD_CHANGE_FAILED",
                 "TWO_FACTOR_DISABLE_FAILED", "ACCOUNT_LOCKED", "ACCOUNT_UNLOCKED");
+
+        // the two tabs; no way to ask for anything else
+        var adminActions = JSON.readTree(admin.send("GET", "/admin/events?kind=ADMIN").body());
+        assertThat(adminActions.get("events").valueStream().map(e -> e.get("type").asString()))
+                .containsExactlyInAnyOrder("ACCOUNT_LOCKED", "ACCOUNT_UNLOCKED");
+        assertThat(adminActions.get("total").asInt()).isEqualTo(2);
+        assertThat(JSON.readTree(admin.send("GET", "/admin/events?kind=FAILED").body()).get("total").asInt()).isEqualTo(5);
+        for (var bad : List.of("LOGIN", "FILES", "FILE_UPLOADED")) {
+            assertThat(admin.send("GET", "/admin/events?kind=" + bad).statusCode()).as(bad).isEqualTo(400);
+        }
     }
 
     @Test

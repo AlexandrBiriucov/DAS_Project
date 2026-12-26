@@ -95,6 +95,23 @@ export function numberTile(label, value, iconName) {
         el("span", { class: "number-tile__value", text: value }), el("span", { class: "muted small", text: label }));
 }
 
+/** "Previous / Page 1 of 3 / Next" under a list; nothing if there is only one page. onGo(page) loads another one. */
+export function pager({ page, totalPages, onGo }) {
+    if (totalPages <= 1) {
+        return null;
+    }
+    const previous = button("Previous", { small: true, onClick: () => onGo(page - 1) });
+    const next = button("Next", { small: true, onClick: () => onGo(page + 1) });
+    previous.disabled = page === 0;
+    next.disabled = page + 1 >= totalPages;
+    return el("div", { class: "actions actions--split" }, previous,
+        el("span", { class: "muted small", text: `Page ${page + 1} of ${totalPages}` }), next);
+}
+
+export function alertBox(text) {
+    return el("p", { class: "alert alert--error", text, attrs: { role: "alert" } });
+}
+
 export function progressBar(value, max, label) {
     return el("progress", { class: "progress", attrs: { value, max, "aria-label": label } });
 }

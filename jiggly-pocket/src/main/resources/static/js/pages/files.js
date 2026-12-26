@@ -314,8 +314,8 @@ async function start() {
     } catch {
         return;
     }
-    if (me.role === "ADMIN") {   // admins have no files (the server refuses them); their own page comes in R.6
-        window.location.replace("/settings.html");
+    if (me.role === "ADMIN") {   // admins have no files (the server refuses them)
+        window.location.replace("/settings.html#users");
         return;
     }
     renderSidebar($("#sidebar"), me);

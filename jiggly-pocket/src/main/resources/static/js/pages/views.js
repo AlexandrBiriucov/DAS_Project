@@ -4,15 +4,18 @@ import { api } from "../api.js";
 import { confirmDialog } from "../components/dialog.js";
 import { openPreview } from "../components/preview.js";
 import { sampleToast } from "../components/toast.js";
-import { button, card, chip, fileIcon, icon, iconButton, list, numberTile, pageHead, plainIcon, row, tabs } from "../components/ui.js";
+import { alertBox, button, card, chip, fileIcon, icon, iconButton, list, numberTile, pageHead, pager, plainIcon, row, tabs } from "../components/ui.js";
 import { demo } from "../demo.js";
 import { clear, el, formatDate } from "../dom.js";
+import { deviceName, eventInfo } from "../events.js";
 import { securityLogView, usersView } from "./admin-views.js";
 
 const LATEST = 5;
 
 export function userViews(me) {
-    const isAdmin = me.role === "ADMIN";
+    if (me.role === "ADMIN") {   // admins have no files, and only they get answers for these two from the server
+        return { users: usersView, "security-log": securityLogView };
+    }
     return {
         home: { title: "Home", render: (main) => renderHome(main, me) },
         shared: { title: "Shared", render: renderShared },
@@ -20,8 +23,6 @@ export function userViews(me) {
         recent: { title: "Recent", render: renderRecent },
         trash: { title: "Trash", render: renderTrash },
         screens: { title: "All screens", render: renderScreens },
-        users: usersView(!isAdmin),
-        "security-log": securityLogView,
     };
 }
 
@@ -34,7 +35,7 @@ async function loadFiles(main) {
     try {
         return (await api.listFiles()).map(demo.withExtras);
     } catch (error) {
-        main.append(el("p", { class: "alert alert--error", text: error.message, attrs: { role: "alert" } }));
+        main.append(alertBox(error.message));
         return [];
     }
 }
@@ -45,7 +46,9 @@ function fileRow(file, files, ...actions) {
 }
 
 function eventRow(event) {
-    return row({ left: plainIcon(event.icon), title: event.text, sub: formatDate(event.at), bad: event.bad });
+    const { text, icon: name, bad } = eventInfo(event.type);
+    const who = event.byAdmin ? "By an admin" : deviceName(event);
+    return row({ left: plainIcon(name), title: text, sub: `${who} · ${formatDate(event.createdAt)}`, bad });
 }
 
 // ---------- home ----------
@@ -53,7 +56,11 @@ function eventRow(event) {
 async function renderHome(main, me) {
     main.append(pageHead("Home", { actions: [el("a", { class: "btn btn--primary", attrs: { href: "/files.html" } }, icon("upload"), "Upload")] }));
     const files = await loadFiles(main);
-    const [shared, events] = await Promise.all([demo.listSharedWithMe(), demo.listEvents()]);
+    const shared = await demo.listSharedWithMe();
+    const activity = el("div", {});
+    api.listActivity("all", 0)
+        .then(({ events }) => activity.append(list(events.slice(0, 3).map(eventRow), "Nothing yet.")))
+        .catch((error) => activity.append(alertBox(error.message)));
     const latest = files.slice(0, LATEST);   // the server sends the newest first
     main.append(
         el("div", { class: "number-tiles" },
@@ -67,7 +74,7 @@ async function renderHome(main, me) {
             card("Security", { action: linkTo("/settings.html", "Settings") }, el("ul", { class: "status-list" },
                 el("li", {}, icon("lock"), "Files are encrypted"),
                 el("li", { class: me.twoFactorEnabled ? "" : "is-off" }, icon("phone"), me.twoFactorEnabled ? "2FA is on" : "2FA is off: turn it on in Settings"))),
-            card("Recent activity", { sample: true, action: linkTo("/files.html#recent", "Show all") }, list(events.slice(0, 3).map(eventRow), "Nothing yet.")),
+            card("Recent activity", { action: linkTo("/files.html#recent", "Show all") }, activity),
             card("Shared with you", { sample: true, action: linkTo("/files.html#shared", "Show all") },
                 list(shared.slice(0, 3).map((file) => row({ left: fileIcon(file.title), title: file.title, sub: `from ${file.owner}` })), "Nothing yet."))));
 }
@@ -124,13 +131,30 @@ async function renderFavourites(main) {
 
 // ---------- recent ----------
 
+// "Sharing" comes back as a tab when sharing exists: one line here and a Kind in AuditEventType
+const RECENT_TABS = [{ id: "all", label: "All" }, { id: "ACCOUNT", label: "Logins and security" }, { id: "FILES", label: "Files" }];
+
 async function renderRecent(main) {
-    const events = await demo.listEvents();
-    const box = el("div", {});
-    const draw = (kind) => box.replaceChildren(list(events.filter((event) => kind === "all" || event.kind === kind).map(eventRow), "Nothing yet."));
-    main.append(pageHead("Recent", { sample: true, note: "What happened in your account lately." }),
-        tabs([{ id: "all", label: "All" }, { id: "files", label: "Files" }, { id: "sharing", label: "Sharing" }, { id: "logins", label: "Logins" }], "all", draw), box);
-    draw("all");
+    const box = el("div", { class: "section" });
+    let request = 0;
+
+    async function load(kind, page) {
+        const mine = ++request;
+        let content;
+        try {
+            const { events, totalPages } = await api.listActivity(kind, page);
+            content = [list(events.map(eventRow), "Nothing yet."), pager({ page, totalPages, onGo: (other) => load(kind, other) })];
+        } catch (error) {
+            content = [alertBox(error.message)];
+        }
+        if (mine === request) {   // otherwise another tab was clicked meanwhile
+            box.replaceChildren(...content.filter(Boolean));
+        }
+    }
+
+    main.append(pageHead("Recent", { note: "What happened in your account in the last 90 days. File names are never recorded. Something that wasn't you? Change your password." }),
+        tabs(RECENT_TABS, "all", (kind) => load(kind, 0)), box);
+    await load("all", 0);
 }
 
 // ---------- trash ----------
@@ -189,17 +213,15 @@ const SCREENS = [
         ["Shared link", "/#link", SAMPLE, "Open a file without an account"],
     ]],
     ["Files", [
-        ["Home", "/files.html#home", PARTLY, "Files and 2FA are real, sharing and activity are not"],
+        ["Home", "/files.html#home", PARTLY, "Files, 2FA and activity are real, sharing is not"],
         ["My files", "/files.html", PARTLY, "Upload, preview, search, download and delete are real. Folders, stars, renaming and sharing are not"],
         ["Shared", "/files.html#shared", SAMPLE, "Shared with me and by me"],
         ["Favourites", "/files.html#favourites", SAMPLE, "Files with a star"],
-        ["Recent", "/files.html#recent", SAMPLE, "Uploads, sharing, logins"],
+        ["Recent", "/files.html#recent", WORKS, "Logins, security and file actions"],
         ["Trash", "/files.html#trash", SAMPLE, "Restore or delete for good"],
     ]],
-    ["Account and admin", [
+    ["Account", [
         ["Settings", "/settings.html", PARTLY, "Everything is real except deleting the account"],
-        ["Users (admin)", "/files.html#users", SAMPLE, "Example data here. A real admin sees the real accounts in the menu"],
-        ["Security log (admin)", "/files.html#security-log", SAMPLE, "Logins, refused logins, admin actions"],
     ]],
 ];
 

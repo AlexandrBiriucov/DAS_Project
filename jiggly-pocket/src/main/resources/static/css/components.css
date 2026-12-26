@@ -57,6 +57,11 @@
 
 .btn:disabled {
     opacity: 0.55;
+    cursor: default;
+}
+
+/* only while a request really runs (setBusy in js/dom.js) */
+.btn[aria-busy="true"] {
     cursor: wait;
 }
 
@@ -323,7 +328,7 @@
 
 .icon-btn:disabled {
     opacity: 0.4;
-    cursor: wait;
+    cursor: default;
 }
 
 /* ---------- search box ---------- */

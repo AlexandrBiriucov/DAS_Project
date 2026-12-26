@@ -14,9 +14,11 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** The diary of security-relevant actions. Events are kept for 90 days. */
 @Service
@@ -35,14 +37,17 @@ public class AuditLog {
      * What an admin sees of other people: only failed or refused attempts and what admins did. When somebody normally
      * logs in or out is their own business. A new type stays hidden until it is added here.
      */
-    static final Set<AuditEventType> SHOWN_TO_ADMINS = Set.of(
-            AuditEventType.LOGIN_FAILED,
-            AuditEventType.LOGIN_CODE_FAILED,
-            AuditEventType.LOGIN_REFUSED_LOCKED,
-            AuditEventType.PASSWORD_CHANGE_FAILED,
-            AuditEventType.TWO_FACTOR_DISABLE_FAILED,
-            AuditEventType.ACCOUNT_LOCKED,
-            AuditEventType.ACCOUNT_UNLOCKED);
+    public enum AdminView {
+        FAILED(AuditEventType.LOGIN_FAILED, AuditEventType.LOGIN_CODE_FAILED, AuditEventType.LOGIN_REFUSED_LOCKED,
+                AuditEventType.PASSWORD_CHANGE_FAILED, AuditEventType.TWO_FACTOR_DISABLE_FAILED),
+        ADMIN(AuditEventType.ACCOUNT_LOCKED, AuditEventType.ACCOUNT_UNLOCKED);
+
+        private final Set<AuditEventType> types;
+
+        AdminView(AuditEventType... types) {
+            this.types = Set.of(types);
+        }
+    }
 
     private final AuditEventRepository repository;
     private final Clock clock;
@@ -66,17 +71,22 @@ public class AuditLog {
         }
     }
 
-    /** One page of the user's own events, newest first. Page 0 is the first one. */
-    public ActivityPage activityOf(UserId user, int page) {
-        List<Activity> events = repository.findByUser(user, PAGE_SIZE, offsetOf(page));
-        int total = repository.countByUser(user);
+    /** One page of the user's own events, newest first. Page 0 is the first one. {@code kind} empty: all of them. */
+    public ActivityPage activityOf(UserId user, Optional<AuditEventType.Kind> kind, int page) {
+        var types = Arrays.stream(AuditEventType.values())
+                .filter(type -> kind.isEmpty() || type.kind() == kind.get()).collect(Collectors.toSet());
+        List<Activity> events = repository.findByUser(user, types, PAGE_SIZE, offsetOf(page));
+        int total = repository.countByUser(user, types);
         return new ActivityPage(events, page, total, pagesFor(total));
     }
 
-    /** One page of the security events of all accounts, for admins only. */
-    public SecurityEventPage securityEvents(int page) {
-        var events = repository.findByTypes(SHOWN_TO_ADMINS, PAGE_SIZE, offsetOf(page));
-        int total = repository.countByTypes(SHOWN_TO_ADMINS, Instant.EPOCH);   // since 1970: all of them
+    /** One page of the security events of all accounts, for admins only. {@code view} empty: everything an admin may see. */
+    public SecurityEventPage securityEvents(Optional<AdminView> view, int page) {
+        var types = Arrays.stream(AdminView.values())
+                .filter(some -> view.isEmpty() || some == view.get())
+                .flatMap(some -> some.types.stream()).collect(Collectors.toSet());
+        var events = repository.findByTypes(types, PAGE_SIZE, offsetOf(page));
+        int total = repository.countByTypes(types, Instant.EPOCH);   // since 1970: all of them
         return new SecurityEventPage(events, page, total, pagesFor(total));
     }
 

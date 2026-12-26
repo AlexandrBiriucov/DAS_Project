@@ -1,15 +1,9 @@
 // Settings card "Where you're logged in": every login of this account; other devices can be logged out.
 import { api } from "../api.js";
 import { clear, el, formatDate } from "../dom.js";
+import { deviceName } from "../events.js";
 import { toast } from "./toast.js";
 import { button, card, chip, list, plainIcon, row } from "./ui.js";
-
-const UNKNOWN = "Unknown";
-
-/** Browser and system are only a guess of the server, both can be "Unknown". */
-function deviceName({ browser, system }) {
-    return [browser, system].filter((part) => part !== UNKNOWN).join(", ") || "Unknown device";
-}
 
 /**
  * Returns {card, reload}. Call reload() after everything that ends other logins (password, 2FA): the server also
