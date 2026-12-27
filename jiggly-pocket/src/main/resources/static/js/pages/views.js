@@ -4,14 +4,13 @@ import { api } from "../api.js";
 import { confirmDialog } from "../components/dialog.js";
 import { openPreview } from "../components/preview.js";
 import { sampleToast, toast } from "../components/toast.js";
-import { alertBox, button, card, chip, fileIcon, icon, iconButton, list, numberTile, pageHead, pager, plainIcon, row, tabs } from "../components/ui.js";
+import { alertBox, button, chip, fileIcon, iconButton, list, pageHead, pager, plainIcon, row, tabs } from "../components/ui.js";
 import { demo } from "../demo.js";
 import { clear, el, formatDate } from "../dom.js";
 import { deviceName, eventInfo } from "../events.js";
 import { FEATURES } from "../features.js";
 import { securityLogView, usersView } from "./admin-views.js";
-
-const LATEST = 5;
+import { renderHome } from "./home.js";
 
 export function userViews(me) {
     if (me.role === "ADMIN") {   // admins have no files, and only they get answers for these two from the server
@@ -25,10 +24,6 @@ export function userViews(me) {
         ...(FEATURES.trash && { trash: { title: "Trash", render: renderTrash } }),
         ...(FEATURES.allScreens && { screens: { title: "All screens", render: renderScreens } }),
     };
-}
-
-function linkTo(href, text) {
-    return el("a", { class: "small card__link", text, attrs: { href } });
 }
 
 /** The user's real files, or a message in `main` when the server refuses. */
@@ -50,34 +45,6 @@ function eventRow(event) {
     const { text, icon: name, bad } = eventInfo(event.type);
     const who = event.byAdmin ? "By an admin" : deviceName(event);
     return row({ left: plainIcon(name), title: text, sub: `${who} · ${formatDate(event.createdAt)}`, bad });
-}
-
-// ---------- home ----------
-
-async function renderHome(main, me) {
-    main.append(pageHead("Home", { actions: [el("a", { class: "btn btn--primary", attrs: { href: "/files.html" } }, icon("upload"), "Upload")] }));
-    const files = await loadFiles(main);
-    const shared = await demo.listSharedWithMe();
-    const activity = el("div", {});
-    api.listActivity("all", 0)
-        .then(({ events }) => activity.append(list(events.slice(0, 3).map(eventRow), "Nothing yet.")))
-        .catch((error) => activity.append(alertBox(error.message)));
-    const latest = files.slice(0, LATEST);   // the server sends the newest first
-    main.append(
-        el("div", { class: "number-tiles" },
-            numberTile(files.length === 1 ? "file" : "files", files.length, "files"),
-            FEATURES.favourites && numberTile("favourites", files.filter((file) => file.favourite).length, "star"),
-            FEATURES.sharing && numberTile("shared with you (sample)", shared.length, "share"),
-            numberTile("two-factor login", me.twoFactorEnabled ? "On" : "Off", "phone")),
-        el("div", { class: "columns" },
-            card("Latest files", { action: linkTo("/files.html", "All files") },
-                list(latest.map((file) => fileRow(file, latest)), "No files yet. Upload your first one.")),
-            card("Security", { action: linkTo("/settings.html", "Settings") }, el("ul", { class: "status-list" },
-                el("li", {}, icon("lock"), "Files are encrypted"),
-                el("li", { class: me.twoFactorEnabled ? "" : "is-off" }, icon("phone"), me.twoFactorEnabled ? "2FA is on" : "2FA is off: turn it on in Settings"))),
-            card("Recent activity", { action: linkTo("/files.html#recent", "Show all") }, activity),
-            FEATURES.sharing && card("Shared with you", { sample: true, action: linkTo("/files.html#shared", "Show all") },
-                list(shared.slice(0, 3).map((file) => row({ left: fileIcon(file.title), title: file.title, sub: `from ${file.owner}` })), "Nothing yet."))));
 }
 
 // ---------- shared ----------

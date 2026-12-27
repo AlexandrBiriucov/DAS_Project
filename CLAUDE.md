@@ -263,6 +263,8 @@ Small frontend improvements that need no backend change, so they can't conflict 
   - Building blocks: `js/components/ui.js` (buttons, cards, rows, tabs, chips), `dialog.js`, `menu.js`, `toast.js`; styles in `css/views.css`.
   - "All screens" (`#screens`) lists every screen and whether it works; only visible with `allScreens: true` in `js/features.js`.
 
+- UX.7 — written (not committed), branch `feature/home-design`: new Home screen (`js/pages/home.js`, `css/home.css`), chosen by the user from three mock-ups: the big safe with the number of files, three facts under it (two-factor from `/auth/me`, devices from `/auth/sessions`, failed attempts of the last 7 days from `/auth/activity?kind=ACCOUNT`), latest files and favourites with working stars. "Upload files" uploads right there with `uploadAll`. No backend change. No thumbnails of the user's images on purpose: loading them is a download, so every visit would write `FILE_DOWNLOADED` events into Recent.
+
 ## Phase Connect frontend — DONE, merged into `main`, branch `feature/connect-frontend` (from `feature/themes` + `main`)
 The teammate's new pages (Phase UX above) get the real data of the finished backends. How to connect a feature: see UX.6.
 - F.1 — DONE: merged without conflicts, all tests pass, every new JS file read, tried in the browser (HTML as file name, description and file content shown as text, no CSP violation, nothing in the browser storage, 2FA setup, admin's Users page with lock). One bug fixed: deleting several files waited for each row's animation, so in a hidden tab only the first one was deleted. **Nothing important may wait for an animation** (`slideOut` has a time limit now).

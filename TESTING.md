@@ -648,7 +648,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 
 #### Frontend code layout (see CLAUDE.md, Phase 5)
 `index.html` (login), `register.html`, `files.html`, `settings.html`; `css/base.css` (themes: all colors), `css/components.css`,
-`css/dashboard.css` (frame of the logged-in pages), `css/views.css` (screens, windows, menus), `css/motion.css` (hover, press and appear effects); `js/router.js` (screens after `#`), `js/demo.js` (sample data); `js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
+`css/dashboard.css` (frame of the logged-in pages), `css/views.css` (screens, windows, menus), `css/home.css` (Home screen), `css/motion.css` (hover, press and appear effects); `js/router.js` (screens after `#`), `js/demo.js` (sample data); `js/api.js` (all server calls, CSRF header), `js/dom.js` (safe element builder, text only),
 `js/pages/*.js` (one module per page), `js/components/*.js` (menu, type tiles, file list, QR code, password "Show" button, theme cards, sound and motion settings), `js/sound.js`, `js/motion.js`, `js/prefs.js` (display cookies), `js/file-types.js`, `js/file-sort.js` (sort orders), `js/lib/qrcodegen.js` (QR Code generator, Project Nayuki, MIT, see its header); icons in `img/*.svg`.
 
 Only GET on an explicit list is public (`SecurityConfig.PUBLIC_STATIC_FILES`): `/`, `/index.html`,

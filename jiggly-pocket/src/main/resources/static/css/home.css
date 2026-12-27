@@ -1,0 +1,195 @@
+/*
+ * The Home screen (js/pages/home.js): the big safe, the facts under it, two lists of files.
+ * All colors are mixed from the theme's variables (base.css), so it fits every theme.
+ */
+
+/* ---------- the safe ---------- */
+
+.vault {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    overflow: hidden;
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--safe) 24%, var(--panel));
+}
+
+.vault__text {
+    display: grid;
+    align-content: center;
+    gap: 1.2rem;
+    min-width: 0;
+    padding: clamp(1.5rem, 4vw, 3.2rem);
+}
+
+.vault__text p {
+    max-width: 30rem;
+    margin: 0;
+    font-size: 1.05rem;
+    text-wrap: balance;
+}
+
+.vault__title {
+    margin: 0;
+    font-size: clamp(2rem, 4vw, 3.1rem);
+    text-wrap: balance;
+}
+
+.vault .uploads:empty {
+    display: none;
+}
+
+.vault__pic {
+    position: relative;
+    display: grid;
+    place-items: end center;
+    min-height: 19rem;
+    padding: 1.5rem 1.5rem 2.2rem;
+}
+
+.vault__pic::before {   /* the shelf it stands on */
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 5.2rem;
+    border-radius: 18px 0 0;
+    background: color-mix(in srgb, var(--safe) 42%, var(--panel));
+}
+
+.vault__pic::after {   /* its shadow */
+    content: "";
+    position: absolute;
+    bottom: 1.7rem;
+    left: 50%;
+    width: 15rem;
+    height: 1.6rem;
+    margin-left: -6.2rem;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--safe), black 62%);
+    opacity: 0.45;
+}
+
+.vault__pic .safe {
+    position: relative;
+    z-index: 1;
+    width: 17rem;
+    max-width: 82%;
+    height: auto;
+    aspect-ratio: 1;
+    transform-origin: 50% 95%;
+}
+
+.vault__pic:hover .safe {
+    animation: jiggle 0.65s;
+}
+
+/* ---------- three facts: two-factor, devices, failed attempts ---------- */
+
+.facts {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    background: color-mix(in srgb, var(--safe) 12%, var(--panel));
+}
+
+.fact {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.8rem;
+    padding: 1rem clamp(1rem, 2.4vw, 1.8rem);
+    color: var(--text);
+    transition: background-color 0.18s;
+}
+
+.fact:hover,
+.fact:focus-visible {
+    background: var(--accent-glow);
+    text-decoration: none;
+}
+
+.fact:focus-visible {
+    outline-offset: -2px;   /* .vault cuts off everything outside */
+}
+
+.fact .icon {
+    grid-row: span 2;
+    color: var(--accent);
+}
+
+.fact.is-bad .icon {
+    color: var(--danger);
+}
+
+/* ---------- the lists: lines instead of boxes ---------- */
+
+.home__lists {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    gap: 2.6rem;
+    align-items: start;
+}
+
+.home__lists--one {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.home__files .file-list {
+    gap: 0;
+}
+
+.home__files .file-row {
+    padding: 0.7rem 0.5rem;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+    transition: background-color 0.15s;
+}
+
+.home__files .file-row:last-child {
+    border-bottom: 0;
+}
+
+.home__files .file-row:hover {
+    background: var(--panel);
+}
+
+.home__files .empty {
+    padding: 1.2rem 0.5rem;
+    border: 0;
+    text-align: left;
+}
+
+/* ---------- smaller screens ---------- */
+
+@media (max-width: 1000px) {
+    .home__lists {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+    }
+}
+
+@media (max-width: 620px) {
+    .vault,
+    .facts {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .vault__pic {
+        order: -1;
+        min-height: 13rem;
+    }
+
+    .vault__pic::before {
+        border-radius: 0;
+    }
+
+    .vault__pic::after {
+        width: 9rem;
+        margin-left: -3.7rem;
+    }
+
+    .vault__pic .safe {
+        width: 10rem;
+    }
+}
