@@ -983,6 +983,90 @@
           ]
         },
         {
+          "name": "Demo: 2FA code with a strange Accept header -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "image/png"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/auth/2fa/confirm",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "2fa",
+                "confirm"
+              ]
+            },
+            "description": "Found by the OWASP ZAP active scan (T24). The client asks for a picture, but the answer is an error text: this used to give a 500, now always a short JSON error. Needs Alice logged in (otherwise 401).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"code\":\"000000\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Short JSON error', () => pm.expect(pm.response.json()).to.have.property('error'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: broken URL parameters -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/activity?=",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Found by the OWASP ZAP active scan (T25). A value without a name: Tomcat can't read it. This used to give a 500, now 400 {\"error\":\"Bad request\"}. Needs Alice logged in (otherwise 401)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Short JSON error', () => pm.expect(pm.response.json()).to.have.property('error'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: POST without CSRF header -> 403",
           "request": {
             "method": "POST",

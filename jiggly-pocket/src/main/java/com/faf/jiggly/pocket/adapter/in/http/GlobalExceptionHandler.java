@@ -3,11 +3,13 @@ package com.faf.jiggly.pocket.adapter.in.http;
 import com.faf.jiggly.pocket.domain.usecase.FileValidator;
 import com.faf.jiggly.pocket.domain.usecase.TwoFactorService;
 import jakarta.servlet.http.HttpServletRequest;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -166,6 +168,12 @@ public class GlobalExceptionHandler {
         return clientError(HttpStatus.BAD_REQUEST, "Bad request", e, request);
     }
 
+    /** Tomcat can't read the parameters at all, e.g. "?=" (a value without a name). Found by the ZAP scan as a 500. */
+    @ExceptionHandler(InvalidParameterException.class)
+    public ResponseEntity<Map<String, String>> brokenParameters(InvalidParameterException e, HttpServletRequest request) {
+        return clientError(HttpStatus.BAD_REQUEST, "Bad request", e, request);
+    }
+
     /** Everything else. Spring's own web exceptions (404, 405, 415, ...) keep their status. */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> unexpected(Exception e, HttpServletRequest request) {
@@ -195,7 +203,12 @@ public class GlobalExceptionHandler {
         return value == null ? "" : value.replace("\r", "_").replace("\n", "_");
     }
 
+    /**
+     * Always JSON, whatever the client asked for in its Accept header. Without the fixed content type Spring looks
+     * for a format the client accepts, finds none (e.g. "Accept: image/png") and this handler itself fails: a wrong
+     * 2FA code or a refused upload became a 500 with a stack trace in the log (found by the ZAP scan).
+     */
     private static ResponseEntity<Map<String, String>> error(HttpStatusCode status, String message) {
-        return ResponseEntity.status(status).body(Map.of("error", message));
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(Map.of("error", message));
     }
 }

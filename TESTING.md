@@ -319,7 +319,7 @@ Expected:
 3. `200` with the user id, `Set-Cookie: JSESSIONID=...; HttpOnly; SameSite=Strict` and a new `XSRF-TOKEN`.
 4. `200` with the user id.
 
-Every response also has the security headers: `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
+Every response also has the security headers: `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`,
 `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 
 ## 6. Upload and download
@@ -514,6 +514,8 @@ login is one step again. Wrong password or code: `401 {"error":"Invalid password
 | Broken JSON | `--data-binary "{ not json"` on register (with token) | 400 `{"error":"Malformed request body"}`, no stack trace |
 | NUL byte in email (ZAP T14) | `'{"email":"a\u0000b@test.com","password":"supersecret123"}' \| Set-Content nul.json`, then `curl.exe -i -b alice-cookies.txt -c alice-cookies.txt -H "Content-Type: application/json" -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" --data-binary "@nul.json" http://localhost:8080/auth/login` (same for `/auth/register`) | 400 `{"error":"Email must not contain control characters"}`, never 500; app log: one `WARN Client error 400 ...` line, no stack trace, no email |
 | Broken multipart upload (ZAP T14) | `curl.exe -i -b alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: multipart/form-data; boundary=xyz" --data-binary "garbage" http://localhost:8080/files/upload` | 400 `{"error":"Bad request"}`, never 500 |
+| Error with a strange `Accept` header (ZAP T24) | `curl.exe -i -H "Accept: image/png" http://localhost:8080/auth/activity?page=-1 -b alice-cookies.txt` | 400 `{"error":"Page must not be negative"}`, never an empty answer or a 500 |
+| Broken URL parameters (ZAP T25) | `curl.exe -i "http://localhost:8080/auth/activity?=" -b alice-cookies.txt` | 400 `{"error":"Bad request"}`, never a 500 |
 | Upload that is not multipart (ZAP T14) | `curl.exe -i -b alice-cookies.txt -H "X-XSRF-TOKEN: $(Get-Xsrf alice-cookies.txt)" -H "Content-Type: application/json" --data-binary "{}" http://localhost:8080/files/upload` | 400 `{"error":"Bad request"}` |
 | File encrypted on disk (mode A) | Open the newest file in `C:\DAS_Project\uploads\` in Notepad | Gibberish, no "hello" |
 | File encrypted on disk (mode B) | `docker compose exec jiggly-pocket sh -c "ls /data/uploads; grep -l hello /data/uploads/* || echo no-plaintext"` | UUID names, then `no-plaintext` |
@@ -659,7 +661,7 @@ Only GET on an explicit list is public (`SecurityConfig.PUBLIC_STATIC_FILES`): `
 
 | Test | Command | Expected |
 |---|---|---|
-| Page without login, with security headers | `curl.exe -i http://localhost:8080/` | 200, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` |
+| Page without login, with security headers | `curl.exe -i http://localhost:8080/` | 200, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` |
 | Stylesheet / logo without login | `curl.exe -i http://localhost:8080/css/base.css` and `/img/logo.svg` | 200 |
 | Listed path, file missing | `curl.exe -i http://localhost:8080/js/pages/missing.js` | 404, not 401 and never 500 |
 | Path not on the list | `curl.exe -i http://localhost:8080/js/deep/x.js` or `/application.yaml` | 401 `{"error":"Not logged in"}` |
@@ -840,6 +842,9 @@ Then the folder can run again. If a run stopped half-way and "Login Carol" answe
 do step 5 first (or reset Carol with the SQL command in "2FA: turn it on", with `carol@test.com`).
 
 ## 12. OWASP ZAP scan through the browser (step 5.8)
+
+An automatic scan of every endpoint was done on 2026-12-27 (D.3, results: CLAUDE.md, T24 to T26). The way below, with the
+ZAP window, is good for showing it in a presentation.
 
 ZAP listens as a proxy between the browser and the app. ZAP's own default port is 8080 like the app, so ZAP
 uses **8090**: ZAP → Tools → Options → Network → Local Servers/Proxies → Port `8090`.
