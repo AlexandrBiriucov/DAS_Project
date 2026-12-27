@@ -22,7 +22,7 @@ GitHub has no key to the server. A merge into `main` goes online by itself, so `
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/AlexandrBiriucov/DAS_Project/main/server/setup.sh
    bash setup.sh jiggly-vault.duckdns.org YOUR@EMAIL
-   ```
+   ```    
 5. **Save the secrets**: `cat /opt/jiggly/.env` → copy everything into the password manager. Without `JIGGLY_ENCRYPTION_KEY`
    nobody can ever open the uploaded files again.
 6. Open `https://jiggly-vault.duckdns.org`, log in as admin with `JIGGLY_ADMIN_PASSWORD` from the file, **turn on 2FA at once**,

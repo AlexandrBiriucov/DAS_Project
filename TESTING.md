@@ -365,6 +365,21 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 - The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
   `docker compose exec jiggly-pocket ls /data/uploads`.
 
+### Folders (`GET` and `POST /folders`, FO.2)
+
+Not on the page yet (FO.6). Logged in as a normal user, F12 → Console:
+
+```js
+const xsrf = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+const create = async (name) => { const r = await fetch('/folders', {method: 'POST', body: JSON.stringify({name}),
+  headers: {'X-XSRF-TOKEN': xsrf, 'Content-Type': 'application/json'}}); return [r.status, await r.text()]; };
+await create('University')      // 201 and the id
+await create('UNIVERSITY')      // 409, the name is taken
+await create('a/b')             // 400
+console.table(await (await fetch('/folders')).json())
+```
+Logged in as somebody else, the same `fetch('/folders')` doesn't show these folders.
+
 ### Star a file (`PUT /files/{id}/favourite`)
 
 On the page: click the star of a file in **My files**: it moves to the top, also after a reload, and is listed under
