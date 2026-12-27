@@ -21,7 +21,7 @@ change should keep (or add) the tests that prove it.
 
 ## Stack
 - Java 25, Spring Boot 4.1.4, Maven multi-module (parent `pom.xml`, module `jiggly-pocket`); versions come from Spring Boot's BOM
-- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Spring Session JDBC, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`; `V3__add_roles.sql`: `role`, `locked` on `users`; `V4__add_pending_logins.sql`: `pending_logins`; `V5__add_sessions.sql`: `spring_session*`; `V6__add_login_attempts.sql`: `login_attempts`; `V7__add_audit_events.sql`: `audit_events`; `V8__add_favourite.sql`: `favourite` on `documents`)
+- PostgreSQL 17 (`postgres:17-alpine` in compose), Spring Data JPA / Hibernate, Spring Session JDBC, Flyway migrations in `jiggly-pocket/src/main/resources/db/migration` (`V1__init.sql`: `users`, `documents`; `V2__add_totp.sql`: TOTP columns on `users`; `V3__add_roles.sql`: `role`, `locked` on `users`; `V4__add_pending_logins.sql`: `pending_logins`; `V5__add_sessions.sql`: `spring_session*`; `V6__add_login_attempts.sql`: `login_attempts`; `V7__add_audit_events.sql`: `audit_events`; `V8__add_favourite.sql`: `favourite` on `documents`; `V9__add_folders.sql`: `folders`, `folder_id` on `documents`)
 - Docker (`jiggly-pocket/Dockerfile`, `compose.yaml`): services `postgres`, `jiggly-pocket` (not published) and `nginx` (`nginx/`, the only way in: `https://localhost`); named volumes `postgres-data`, `uploads` and `certs`
 - Tests: JUnit 5 + Testcontainers. All `@SpringBootTest` tests import `TestcontainersConfiguration` (Postgres 17, `@ServiceConnection`), so **Docker Desktop must be running to run the tests**.
 - Run tests: `mvn -pl jiggly-pocket -am test` (Windows: `.\mvnw.cmd -pl jiggly-pocket -am test`)
@@ -284,6 +284,16 @@ Rules for both: only the owner, from the session; somebody else's, unknown and i
 
 - RF.6 — DONE (the user's wish after using it, 2026-12-28): the Favourites page has the same actions as My files (preview, download, rename, star, delete, several at once). They are in one place, `js/components/file-actions.js`: a new action for files goes there (or as an extra item, like "Move to folder"), so every page with files gets it. The screen itself is `js/pages/favourites.js`. Checked in the browser with real clicks, also with HTML as a file name and a file already deleted in another window.
 
+## Phase Folders — FO.1 DONE, next: FO.2, branch `feature/folders`
+Decided with the user (2026-12-28): one level, a file is in one folder or in none; deleting a folder keeps its files (they move back to My files, with their star); the same user can't have a folder name twice ("Photos" = "photos"); folders can have a star too; inside a folder all file actions work as in My files. Folders stay hidden (`js/features.js`) until FO.6, so every step can be merged. Rules as for files: owner only from the session, somebody else's/unknown/invalid ids → the same 404, CSRF, admins 403, one `UPDATE ... where id and userId`.
+- FO.1 — DONE: `V9__add_folders.sql`. The foreign key of `documents` is `(folder_id, user_id)` → `folders (id, user_id)`: the database itself refuses a file in somebody else's folder. `on delete set null (folder_id)` keeps the files. Unique index on `(user_id, lower(name))`. No Java code uses it yet. Tests: `FolderSchemaTests` (upgrade V8 → V9, all rules), `DatabaseSchemaTests`.
+- FO.2 — `GET /folders` and `POST /folders`; name max 100 characters, same rules as file names (no control characters, quotes, slashes, half characters); name taken → 409; a limit on the number of folders.
+- FO.3 — move a file into a folder and out again; `folderId` in `GET /files`.
+- FO.4 — rename, star and delete a folder.
+- FO.5 — Postman (incl. "Bob can't use Alice's folder"), API contract, threat model note.
+- FO.6 — the pages: folders in My files, starred ones first; Favourites with the tabs All, Folders, Files; switch `folders` to `true`.
+- FO.7 — upload a whole folder from the PC: files of a type we don't allow are refused one by one, the rest is uploaded.
+
 ## Phase Deployment + CD — D.1–D.7 DONE, online since 2026-12-27: https://jiggly-vault.duckdns.org (open: HSTS from 300 seconds to one year, a few days later)
 Decided with the user (2026-12-27): deploy before the next features, then every merge into `main` goes online by itself. The **server asks for new versions** (pull), GitHub gets no key to the server. Server: DigitalOcean (Droplet `jiggly`, Frankfurt, 1 CPU, 2 GB, 16 $ a month), name `jiggly-vault.duckdns.org` (DuckDNS), SSH key of the user `~/.ssh/jiggly_server` (with passphrase). A new feature stays hidden in `js/features.js` until it's finished, so `main` can go online at any time.
 - D.1 — DONE: `EmailRule` (domain), used by the registration (`@Email(regexp = ...)`, one annotation, so the error order stays fixed) and the first admin. The login doesn't check it. Tests: `EmailRuleTests` (incl. the ZAP addresses, a Cyrillic look-alike, crafted input in time), `htmlInEmailIsReturnedAsPlainJsonData`.
@@ -356,7 +366,7 @@ Rendering rule: every value from the API (file names, descriptions, emails, erro
 
 ## Known limitations (for the threat model)
 - The app connects as the database owner (`POSTGRES_USER`). A separate low-privilege runtime role (only SELECT/INSERT/UPDATE/DELETE on the two tables) would be extra hardening.
-- The database volume is not encrypted: user emails, BCrypt hashes and file metadata (names, descriptions) are readable by anyone with access to the Docker host. File contents are safe (AES-256-GCM, key not in the database).
+- The database volume is not encrypted: user emails, BCrypt hashes and file metadata (names, descriptions, folder names) are readable by anyone with access to the Docker host. File contents are safe (AES-256-GCM, key not in the database).
 - The HTTPS certificate is self-signed until the deployment (Let's Encrypt): the browser warns, and a user who always clicks the warning away wouldn't notice a fake server.
 - Uploads are kept in memory (up to 10 MB each, see T20), so only 5 big transfers can run at the same time for everybody (T27). Two visitors with slow transfers can use up all places: the others get 429 for uploads and downloads until they are finished, everything else keeps working. Chosen on purpose for small files: the whole file is checked (Tika, GCM tag) before anything is stored or sent. Large files would need streaming with encryption in separately sealed pieces (order and number protected too), or uploads directly to a storage service like S3 (new `FileStorage` adapter).
 - Changing `JIGGLY_ENCRYPTION_KEY` also ends all sessions (the cookie signature depends on it).

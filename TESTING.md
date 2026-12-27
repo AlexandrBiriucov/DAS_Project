@@ -684,7 +684,7 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 7, all `t`. From V4 also
+Expected: tables `users`, `documents`, `folders` (from V9) and `flyway_schema_history`; Flyway versions 1 to 9, all `t`. From V4 also
 `pending_logins`: logins that still wait for the 2FA code, with the number of codes tried (5 at most).
 
 Sessions (from V5, table `spring_session`): log in, stop the app (Ctrl+C), start it again, reload the page → still logged
