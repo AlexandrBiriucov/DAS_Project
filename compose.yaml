@@ -63,6 +63,9 @@ services:
     environment:
       # HSTS, only for the real server (.env there); empty = off
       JIGGLY_HSTS_SECONDS: ${JIGGLY_HSTS_SECONDS:-}
+      # the server's name, for a real certificate from Let's Encrypt; empty = self-signed for localhost
+      JIGGLY_DOMAIN: ${JIGGLY_DOMAIN:-}
+      JIGGLY_ACME_URL: ${JIGGLY_ACME_URL:-}
     volumes:
       - certs:/certs   # private key and certificate, made at the first start (nginx/40-certificate.sh)
     depends_on:
