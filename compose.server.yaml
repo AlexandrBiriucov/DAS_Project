@@ -2,16 +2,29 @@
 #   docker compose -f compose.yaml -f compose.server.yaml up -d
 # The server doesn't build anything: it downloads the images GitHub has built, tested and scanned (.github/workflows/ci.yml).
 # JIGGLY_VERSION in .env: "main" = the newest one, or the hash of a commit to go back to exactly that version.
+#
+# Memory limits for a server with 2 GB: a container with a problem can't take the memory of the others. The rest (about
+# 600 MB) is for the system. memswap_limit = mem_limit means no swap: what is in memory, e.g. an upload that isn't
+# encrypted yet, is never moved to the disk.
 services:
   postgres:
+    mem_limit: 300m
+    memswap_limit: 300m
     ports: !reset []       # nobody but the app needs the database, not even programs on the server itself
 
   jiggly-pocket:
     image: ${JIGGLY_IMAGES:-ghcr.io/alexandrbiriucov}/jiggly-pocket:${JIGGLY_VERSION:-main}
     build: !reset null
     restart: unless-stopped   # also after a crash or a restart of the server
+    mem_limit: 900m
+    memswap_limit: 900m
+    environment:
+      # Java would use only a quarter of its limit for data; uploads are kept in memory, so half
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=50
 
   nginx:
     image: ${JIGGLY_IMAGES:-ghcr.io/alexandrbiriucov}/jiggly-nginx:${JIGGLY_VERSION:-main}
     build: !reset null
     restart: unless-stopped
+    mem_limit: 150m
+    memswap_limit: 150m

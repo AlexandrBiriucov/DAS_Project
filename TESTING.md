@@ -262,6 +262,9 @@ $t = Get-Xsrf alice-docker.txt
 ```
 Expected after a few seconds: 10 times `201`, 5 times `429`.
 
+For big transfers (from 1 MB, and every download of a file) the limit is lower: 3 at once per visitor, 5 for everybody (T27).
+The same test with `50000` replaced by `100000` (about 2 MB): 3 times `201`, 12 times `429`.
+
 HSTS (H.4) is **off** locally and must stay off: `docker compose logs nginx | Select-String HSTS` → `HSTS: off`. On the real
 server it is switched on in `.env` with `JIGGLY_HSTS_SECONDS` (first `300`, later `31536000`); then
 `curl.exe -s -D - -o NUL https://<domain>/` shows `Strict-Transport-Security: max-age=...`.
