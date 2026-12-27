@@ -560,6 +560,42 @@ class ApiFlowTests {
         assertThat(body(response)).startsWith("{\"error\":\"").doesNotContain("Exception").doesNotContain("at com.");
     }
 
+    /** The client says which format it wants ("Accept"). An error is short JSON anyway, never a 500 or an HTML page. */
+    @Test
+    void errorsAreJsonWhateverFormatTheClientAsksFor() throws Exception {
+        var user = loggedInClient();
+        for (var accept : List.of("image/png", "text/html", "application/xml", "WEB-INF/web.xml", "*/*")) {
+            // our own exception: this one was the 500
+            var ownError = postAccepting(user, accept, "/auth/2fa/confirm", "{\"code\":\"000000\"}");
+            assertThat(ownError.statusCode()).as(accept).isEqualTo(400);
+            assertThat(body(ownError)).as(accept).isEqualTo("{\"error\":\"No 2FA setup in progress\"}");
+
+            // Spring's exception, without a login: this one was an empty answer or an HTML page
+            var springError = postAccepting(newClient(), accept, "/auth/login", "{");
+            assertThat(springError.statusCode()).as(accept).isEqualTo(400);
+            assertThat(body(springError)).as(accept).isEqualTo("{\"error\":\"Malformed request body\"}");
+        }
+    }
+
+    /** "?=" is a value without a name: Tomcat refuses to read such parameters. The client's mistake, so no 500. */
+    @Test
+    void brokenUrlParametersAreAClientError() throws Exception {
+        var user = loggedInClient();
+        for (var query : List.of("?=", "?&=", "?page=0&=x")) {
+            var response = get(user, "/auth/activity" + query);
+            assertThat(response.statusCode()).as(query).isEqualTo(400);
+            assertThat(body(response)).as(query).isEqualTo("{\"error\":\"Bad request\"}");
+        }
+    }
+
+    private HttpResponse<byte[]> postAccepting(HttpClient client, String accept, String path, String json) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create(url(path)))
+                .header("Content-Type", "application/json")
+                .header("Accept", accept)
+                .header("X-XSRF-TOKEN", csrfToken(client))
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
     @Test
     void registerWithNulByteInEmailGives400() throws Exception {
         // JSON "\u0000" is the NUL byte; Postgres refuses it in text columns, so it must never get that far

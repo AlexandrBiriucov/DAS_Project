@@ -94,7 +94,10 @@ public class SecurityConfig {
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
 
                 .headers(headers -> headers
-                        .contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'self'; frame-ancestors 'none'"))
+                        // default-src doesn't cover the last three: who may frame our pages, where forms may be sent
+                        // (never to another site), and <base>, which could redirect all our relative links
+                        .contentSecurityPolicy(csp -> csp.policyDirectives(
+                                "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"))
                         .frameOptions(frame -> frame.deny())
                         .contentTypeOptions(nosniff -> {})
                         .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER)))

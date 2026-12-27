@@ -59,7 +59,7 @@ class StaticPagesTests {
     private static void assertSecurityHeaders(HttpResponse<String> response) {
         var headers = response.headers();
         assertThat(headers.firstValue("Content-Security-Policy"))
-                .hasValue("default-src 'self'; frame-ancestors 'none'");
+                .hasValue("default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
         assertThat(headers.firstValue("X-Frame-Options")).hasValue("DENY");
         assertThat(headers.firstValue("X-Content-Type-Options")).hasValue("nosniff");
         assertThat(headers.firstValue("Referrer-Policy")).hasValue("no-referrer");
