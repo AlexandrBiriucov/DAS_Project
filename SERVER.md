@@ -1,17 +1,17 @@
 # The real server
 
-How Jiggly gets onto a server and stays up to date. Everything here was tried on a practice server first.
+How Jiggly gets onto a server and stays up to date.
 
 ```
 you merge into main -> GitHub tests, builds, scans and stores the images -> the server looks every 5 minutes
-   -> backup of the database -> new version starts -> it answers? -> done, otherwise back to the version before
+   -> backup of the database -> new version starts -> it answers? -> done, otherwise back to the version before 
 ```
 GitHub has no key to the server. A merge into `main` goes online by itself, so `main` must always be ready for users
 (unfinished features stay hidden in `js/features.js`).
 
 ## Once: set it up
 
-1. **Rent the server**: DigitalOcean → Create → Droplet: Ubuntu 24.04 LTS, Frankfurt, Basic, 2 CPUs / 4 GB, Authentication
+1. **Rented the server**: DigitalOcean → Create → Droplet: Ubuntu 24.04 LTS, Frankfurt, Basic, 1 CPU / 2 GB, Authentication
    **SSH key** (paste the content of `$HOME\.ssh\jiggly_server.pub`), no IPv6, no extras. It costs money until it is **destroyed**.
 2. **Name**: put its IPv4 address into duckdns.org → `jiggly-vault` → "update ip".
 3. **Log in** (PowerShell on your PC, asks for the passphrase of the key):
@@ -43,6 +43,12 @@ GitHub has no key to the server. A merge into `main` goes online by itself, so `
 
 **Changed .env** (e.g. HSTS): `cd /opt/jiggly && JIGGLY_VERSION=$(cat /var/lib/jiggly/current) docker compose -f compose.yaml -f compose.server.yaml up -d`
 
+An update means about 40 seconds of "502 Bad Gateway", so don't merge into `main` right before a presentation.
+Don't run `do-release-upgrade` (Ubuntu offers it at every login): everything was tested on 24.04.
+
+**Memory**: `free -m; docker stats --no-stream`. Look at "available" and at the limit of each container (`compose.server.yaml`).
+A container that needs more than its limit is stopped and started again by Docker, the others don't notice it.
+
 ## Backups
 
 Before every update the database goes to `/var/backups/jiggly` (the last 14, readable only by root). Restore one, everything
@@ -62,4 +68,4 @@ version; if a migration changes or removes something, a person must decide about
 ## What setup.sh does
 
 Security updates every night (restart at 4:00 if needed), SSH only with a key and slowed down after many tries, firewall with
-only 22, 80 and 443, 2 GB swap, Docker with limited logs, new random secrets, the update timer. Running it again is safe.
+only 22, 80 and 443, 2 GB swap (only for the system, not for the containers), Docker with limited logs, new random secrets, the update timer. Running it again is safe.
