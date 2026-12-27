@@ -266,7 +266,10 @@ HSTS (H.4) is **off** locally and must stay off: `docker compose logs nginx | Se
 server it is switched on in `.env` with `JIGGLY_HSTS_SECONDS` (first `300`, later `31536000`); then
 `curl.exe -s -D - -o NUL https://<domain>/` shows `Strict-Transport-Security: max-age=...`.
 
-A new certificate: `docker compose rm -sf nginx`, `docker volume rm das_project_certs`, `docker compose up -d`.
+On the real server `JIGGLY_DOMAIN` is set: nginx gets a real certificate from Let's Encrypt and renews it by itself
+(`docker compose logs nginx | Select-String certificate`). On your PC leave it empty: Let's Encrypt can't reach your PC.
+
+A new self-signed certificate: `docker compose rm -sf nginx`, `docker volume rm das_project_certs`, `docker compose up -d`.
 
 Check what the container gets and how it runs (no secrets are printed, only names):
 ```powershell
