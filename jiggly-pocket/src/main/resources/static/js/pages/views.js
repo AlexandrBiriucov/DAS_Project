@@ -3,13 +3,14 @@
 import { api } from "../api.js";
 import { confirmDialog } from "../components/dialog.js";
 import { openPreview } from "../components/preview.js";
-import { sampleToast, toast } from "../components/toast.js";
+import { sampleToast } from "../components/toast.js";
 import { alertBox, button, card, chip, fileIcon, icon, iconButton, list, numberTile, pageHead, pager, plainIcon, row, tabs } from "../components/ui.js";
 import { demo } from "../demo.js";
 import { clear, el, formatDate } from "../dom.js";
 import { deviceName, eventInfo } from "../events.js";
 import { FEATURES } from "../features.js";
 import { securityLogView, usersView } from "./admin-views.js";
+import { renderFavourites } from "./favourites.js";
 
 const LATEST = 5;
 
@@ -107,29 +108,6 @@ async function renderShared(main) {
             side = id;
             draw();
         }), box);
-    await draw();
-}
-
-// ---------- favourites ----------
-
-async function renderFavourites(main) {
-    const box = el("div", {});
-    main.append(pageHead("Favourites", { note: "Files with a star in My files. There they are always at the top." }), box);
-
-    async function draw() {
-        const problem = el("div", {});
-        const starred = (await loadFiles(problem)).filter((file) => file.favourite);
-        box.replaceChildren(problem, list(starred.map((file) => fileRow(file, starred, iconButton("star-on", `Remove ${file.title} from favourites`, {
-            pressed: true, onClick: async () => {
-                try {
-                    await api.setFavourite(file.id, false);
-                } catch (error) {
-                    toast(error.message, "error");
-                }
-                await draw();
-            },
-        }))), "No favourites yet. Click a star in My files."));
-    }
     await draw();
 }
 

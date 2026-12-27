@@ -368,7 +368,8 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 ### Star a file (`PUT /files/{id}/favourite`)
 
 On the page: click the star of a file in **My files**: it moves to the top, also after a reload, and is listed under
-**Favourites**. The same by hand (F12 → Console):
+**Favourites**. There every file has the same buttons as in My files: preview, download, star, rename and delete (also
+several at once with the checkboxes); a click on the star takes it off the list. The same by hand (F12 → Console):
 
 ```js
 const token = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
