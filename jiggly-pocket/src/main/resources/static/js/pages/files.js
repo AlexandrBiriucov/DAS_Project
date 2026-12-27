@@ -1,22 +1,21 @@
 // "My files" page (files.html): menu, search, file types, list, preview, upload, delete.
 // Folders and sharing are examples from js/demo.js until the backend has them; hidden by js/features.js.
 import { api } from "../api.js";
-import { askText, confirmDialog, openDialog } from "../components/dialog.js";
+import { askText, openDialog } from "../components/dialog.js";
+import { drawSelectionBar, fileActions } from "../components/file-actions.js";
 import { renderFileList } from "../components/file-list.js";
 import { openPreview } from "../components/preview.js";
-import { openRenameDialog } from "../components/rename-dialog.js";
-import { openShareDialog } from "../components/share-dialog.js";
 import { renderSidebar } from "../components/sidebar.js";
-import { sampleToast, toast } from "../components/toast.js";
+import { sampleToast } from "../components/toast.js";
 import { renderTypeTiles } from "../components/type-tiles.js";
-import { button, icon, iconButton, progressBar, sampleBadge } from "../components/ui.js";
+import { button, icon, progressBar, sampleBadge } from "../components/ui.js";
 import { uploadAll } from "../components/upload-queue.js";
 import { demo } from "../demo.js";
-import { $, clear, el, formatBytes, hideMessage, setBusy, showMessage } from "../dom.js";
+import { $, el, formatBytes, hideMessage, setBusy, showMessage } from "../dom.js";
 import { FEATURES } from "../features.js";
 import { SORTS, sortFiles } from "../file-sort.js";
 import { fileTypeOf } from "../file-types.js";
-import { slideIn, slideOut } from "../motion.js";
+import { slideIn } from "../motion.js";
 import { setupViews } from "../router.js";
 import { play, setupSounds } from "../sound.js";
 import { userViews } from "./views.js";
@@ -49,6 +48,13 @@ let openFolder = null;          // a folder id, or null for the top level
 const chosenTypes = new Set();  // file type ids; empty = all types
 const selected = new Set();     // ids of the ticked files
 let sortId = SORTS[0].id;       // an id from file-sort.js
+
+// rename, star, delete, ...: the same as on the Favourites screen
+const actions = fileActions({
+    list, refresh: refreshList, redraw: draw,
+    onDeleting: () => hideMessage(uploadInfo),   // "1 file uploaded" is old news now
+    onProblem: (text) => showMessage(listError, text),
+});
 
 // ---------- list ----------
 
@@ -98,21 +104,15 @@ function draw() {
     });
     renderFileList(list, visible, selected, {
         onOpen: (file) => openPreview(file, visible),
-        onSelect: (file, checked) => {
+        onSelect: (file, checked, row) => {
             selected[checked ? "add" : "delete"](file.id);
-            list.querySelector(`[data-id="${CSS.escape(file.id)}"]`).classList.toggle("is-selected", checked);
+            row.classList.toggle("is-selected", checked);
             drawSelection();
         },
-        onStar: FEATURES.favourites && toggleStar,
-        onShare: FEATURES.sharing && share,
-        menuItems: (file) => [
-            { icon: "eye", label: "Preview", onClick: () => openPreview(file, visible) },
-            FEATURES.rename && { icon: "edit", label: "Rename", onClick: () => openRenameDialog(file, refreshList) },
-            FEATURES.folders && { icon: "folder", label: "Move to folder", onClick: () => move([file.id]) },
-            FEATURES.favourites && { icon: file.favourite ? "star-on" : "star", label: file.favourite ? "Remove star" : "Add star", onClick: () => toggleStar(file) },
-            FEATURES.sharing && { icon: "share", label: "Share", onClick: () => share(file) },
-            { icon: "trash", label: "Delete", danger: true, onClick: () => deleteFiles([file]) },
-        ].filter(Boolean),
+        onStar: FEATURES.favourites && actions.toggleStar,
+        onShare: FEATURES.sharing && actions.share,
+        menuItems: (file) => actions.menuItems(file, visible,
+            FEATURES.folders && { icon: "folder", label: "Move to folder", onClick: () => move([file.id]) }),
     });
     count.textContent = String(visible.length);
     empty.hidden = visible.length > 0;
@@ -133,24 +133,13 @@ sortSelect.addEventListener("change", () => {
 // ---------- selected files ----------
 
 function drawSelection() {
-    selection.hidden = selected.size === 0;
-    clear(selection);
-    if (selected.size === 0) {
-        return;
-    }
-    selection.append(
-        el("strong", { class: "selection__count", text: `${selected.size} selected` }),
-        ...(FEATURES.folders ? [button("Move", { iconName: "folder", small: true, onClick: () => move([...selected]) })] : []),
-        button("Delete", {
-            iconName: "trash", small: true, kind: "danger",
-            onClick: () => deleteFiles(files.filter((file) => selected.has(file.id)).map(demo.withExtras)),
-        }),
-        iconButton("close", "Clear selection", {
-            onClick: () => {
-                selected.clear();
-                draw();
-            },
-        }));
+    drawSelectionBar(selection, selected.size, {
+        onDelete: () => actions.deleteFiles(files.filter((file) => selected.has(file.id))),
+        onClear: () => {
+            selected.clear();
+            draw();
+        },
+    }, ...(FEATURES.folders ? [button("Move", { iconName: "folder", small: true, onClick: () => move([...selected]) })] : []));
 }
 
 // ---------- examples (js/demo.js): folders, sharing ----------
@@ -203,57 +192,6 @@ function move(ids) {
     const dialog = openDialog("Move to folder", { sample: true }, el("div", { class: "form" },
         ...(openFolder ? [target("No folder", null)] : []),
         ...folders.filter((folder) => folder.id !== openFolder).map((folder) => target(folder.name, folder.id))));
-}
-
-function share(file) {
-    openShareDialog(file, draw);
-}
-
-// ---------- stars ----------
-
-async function toggleStar(file) {
-    try {
-        await api.setFavourite(file.id, !file.favourite);
-    } catch (error) {
-        toast(error.message, "error");   // e.g. "Not found": deleted in another window
-    }
-    await refreshList();
-}
-
-// ---------- delete ----------
-
-async function deleteFiles(chosen) {
-    const one = chosen.length === 1;
-    const sure = await confirmDialog({
-        title: one ? "Delete file?" : `Delete ${chosen.length} files?`,
-        text: `${one ? `"${chosen[0].title}"` : chosen.map((file) => file.title).join(", ")} will be removed for good. This can't be undone.`,
-        action: "Delete",
-    });
-    if (!sure) {
-        return;
-    }
-    hideMessage(uploadInfo);
-    const problems = [];
-    const leaving = [];
-    for (const file of chosen) {
-        try {
-            await api.deleteFile(file.id);
-            selected.delete(file.id);
-            play("remove");
-            const row = list.querySelector(`[data-id="${CSS.escape(file.id)}"]`);
-            if (row) {
-                leaving.push(slideOut(row));   // the next file is deleted meanwhile, never after the animation
-            }
-        } catch (error) {
-            problems.push(`${file.title}: ${error.message}`);   // e.g. "Not found"
-        }
-    }
-    await Promise.all(leaving);
-    await refreshList();
-    if (problems.length > 0) {
-        showMessage(listError, problems.join(" · "));
-        play("error");
-    }
 }
 
 // ---------- upload ----------

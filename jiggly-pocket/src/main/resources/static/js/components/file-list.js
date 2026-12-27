@@ -8,7 +8,7 @@ import { chip, fileIcon, icon, iconButton } from "./ui.js";
 
 /**
  * Renders `files` into the <ul> `list`. `selected` is a Set of file ids.
- * actions: onOpen(file), onSelect(file, checked), onStar(file) and onShare(file) (without them no button), menuItems(file) → items for menuButton
+ * actions: onOpen(file), onSelect(file, checked, row), onStar(file) and onShare(file) (without them no button), menuItems(file) → items for menuButton
  */
 export function renderFileList(list, files, selected, actions) {
     clear(list);
@@ -18,7 +18,7 @@ export function renderFileList(list, files, selected, actions) {
 function fileRow(file, checked, { onOpen, onSelect, onStar, onShare, menuItems }) {
     const box = el("input", { class: "check", attrs: { type: "checkbox", "aria-label": `Select ${file.title}` } });
     box.checked = checked;
-    box.addEventListener("change", () => onSelect(file, box.checked));
+    box.addEventListener("change", () => onSelect(file, box.checked, box.closest("li")));
 
     const title = el("button", { class: "link-button", text: file.title, attrs: { type: "button", title: "Open preview" } });
     title.addEventListener("click", () => onOpen(file));
