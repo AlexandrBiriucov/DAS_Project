@@ -3,6 +3,7 @@ package com.faf.jiggly.pocket;
 import com.faf.jiggly.pocket.adapter.in.http.AdminController;
 import com.faf.jiggly.pocket.adapter.in.http.AuthenticatedUser;
 import com.faf.jiggly.pocket.adapter.in.http.FileController;
+import com.faf.jiggly.pocket.adapter.in.http.FolderController;
 import com.faf.jiggly.pocket.domain.model.AuditEventType;
 import com.faf.jiggly.pocket.domain.usecase.AdminService;
 import com.faf.jiggly.pocket.domain.usecase.TotpTestCodes;
@@ -67,6 +68,9 @@ class RoleAccessTests {
 
     @Autowired
     private FileController fileController;
+
+    @Autowired
+    private FolderController folderController;
 
     @Autowired
     private AdminController adminController;
@@ -178,7 +182,14 @@ class RoleAccessTests {
                 admin.send("GET", "/files/" + fileId),
                 admin.send("PUT", "/files/" + fileId + "/favourite", "application/json", "{\"favourite\":true}"),
                 admin.send("PUT", "/files/" + fileId + "/name", "application/json", "{\"name\":\"x\"}"),
-                admin.send("DELETE", "/files/" + fileId))) {
+                admin.send("PUT", "/files/" + fileId + "/folder", "application/json", "{\"folderId\":\"" + UUID.randomUUID() + "\"}"),
+                admin.send("DELETE", "/files/" + fileId + "/folder"),
+                admin.send("DELETE", "/files/" + fileId),
+                admin.send("GET", "/folders"),
+                admin.send("POST", "/folders", "application/json", "{\"name\":\"x\"}"),
+                admin.send("PUT", "/folders/" + UUID.randomUUID() + "/name", "application/json", "{\"name\":\"x\"}"),
+                admin.send("PUT", "/folders/" + UUID.randomUUID() + "/favourite", "application/json", "{\"favourite\":true}"),
+                admin.send("DELETE", "/folders/" + UUID.randomUUID()))) {
             assertThat(response.statusCode()).as(response.request().method() + " " + response.uri().getPath()).isEqualTo(403);
             assertThat(response.body()).isEqualTo(FORBIDDEN);
         }
@@ -246,6 +257,7 @@ class RoleAccessTests {
                     UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities));
             assertThatThrownBy(() -> fileController.download(principal, UUID.randomUUID().toString(), null))
                     .isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(() -> folderController.list(principal)).isInstanceOf(AccessDeniedException.class);
         }
     }
 

@@ -4,6 +4,7 @@
 import { api } from "../api.js";
 import { $, clear, el, safeLogo } from "../dom.js";
 import { FEATURES } from "../features.js";
+import { openFolderId } from "../folders.js";
 import { soundButton } from "./sound-button.js";
 
 // `feature`: only shown when it's switched on in js/features.js. `role`: only shown to that role. Just for looks: the server checks the role on every request itself.
@@ -49,7 +50,8 @@ window.addEventListener("hashchange", () => {
 });
 
 function isCurrent(href) {
-    return window.location.pathname + window.location.hash === href;
+    const hash = openFolderId() ? "" : window.location.hash;   // an open folder belongs to "My files"
+    return window.location.pathname + hash === href;
 }
 
 function pageLink({ href, label, icon }) {

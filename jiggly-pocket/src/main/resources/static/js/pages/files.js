@@ -1,20 +1,24 @@
 // "My files" page (files.html): menu, search, file types, list, preview, upload, delete.
-// Folders and sharing are examples from js/demo.js until the backend has them; hidden by js/features.js.
+// An open folder is the same page with the files of that folder: /files.html#folder/<id> (js/folders.js).
+// Sharing and storage are examples from js/demo.js until the backend has them; hidden by js/features.js.
 import { api } from "../api.js";
-import { askText, openDialog } from "../components/dialog.js";
 import { drawSelectionBar, fileActions } from "../components/file-actions.js";
 import { renderFileList } from "../components/file-list.js";
+import { createFolder, folderActions } from "../components/folder-actions.js";
+import { renderFolderTiles, starButton } from "../components/folder-tiles.js";
+import { menuButton } from "../components/menu.js";
 import { openPreview } from "../components/preview.js";
 import { renderSidebar } from "../components/sidebar.js";
-import { sampleToast } from "../components/toast.js";
+import { toast } from "../components/toast.js";
 import { renderTypeTiles } from "../components/type-tiles.js";
-import { button, icon, progressBar, sampleBadge } from "../components/ui.js";
+import { button, progressBar, sampleBadge } from "../components/ui.js";
 import { uploadAll } from "../components/upload-queue.js";
 import { demo } from "../demo.js";
 import { $, el, formatBytes, hideMessage, setBusy, showMessage } from "../dom.js";
 import { FEATURES } from "../features.js";
 import { SORTS, sortFiles } from "../file-sort.js";
 import { fileTypeOf } from "../file-types.js";
+import { filesInFolder, MY_FILES_URL, openFolderId } from "../folders.js";
 import { slideIn } from "../motion.js";
 import { setupViews } from "../router.js";
 import { play, setupSounds } from "../sound.js";
@@ -41,29 +45,42 @@ const empty = $("#files-empty");
 const count = $("#file-count");
 const sortSelect = $("#sort");
 const selection = $("#selection");
+const pageActions = $("#files-actions");
 
 let files = [];                 // all files of the user, as the server sent them
 let folders = [];
-let openFolder = null;          // a folder id, or null for the top level
+let openFolder = null;          // the id of the open folder, or null: My files
 const chosenTypes = new Set();  // file type ids; empty = all types
 const selected = new Set();     // ids of the ticked files
 let sortId = SORTS[0].id;       // an id from file-sort.js
 
 // rename, star, delete, ...: the same as on the Favourites screen
 const actions = fileActions({
-    list, refresh: refreshList, redraw: draw,
+    list, refresh: refreshList, redraw: draw, folders: () => folders,
     onDeleting: () => hideMessage(uploadInfo),   // "1 file uploaded" is old news now
     onProblem: (text) => showMessage(listError, text),
+});
+const forFolders = folderActions({
+    refresh: refreshList,
+    onDeleted: (folder) => {
+        if (folder.id === openFolder) {
+            leaveFolder();
+        }
+    },
 });
 
 // ---------- list ----------
 
-/** Loads the list from the server and draws it. */
+/** Loads files and folders from the server and draws them. */
 async function refreshList() {
     hideMessage(listError);
     try {
         const known = new Set(files.map((file) => file.id));
-        files = await api.listFiles();
+        [files, folders] = await Promise.all([api.listFiles(), FEATURES.folders ? api.listFolders() : []]);
+        if (openFolder && !folders.some((folder) => folder.id === openFolder)) {
+            toast("This folder doesn't exist any more.", "error");
+            leaveFolder();
+        }
         draw();
         slideIn([...list.children].filter((row) => !known.has(row.dataset.id)));   // only the new ones
     } catch (error) {
@@ -73,12 +90,13 @@ async function refreshList() {
     }
 }
 
-/** Draws the folders, the tiles and the files that match the search and the chosen types. Asks the server nothing. */
+/** Draws everything that fits to the open folder, the search and the chosen types. Asks the server nothing. */
 function draw() {
-    const all = files.map(demo.withExtras);
+    const current = folders.find((folder) => folder.id === openFolder);
     const text = search.value.trim().toLowerCase();
-    // a search looks everywhere, otherwise only the open folder is shown
-    const here = text ? all : all.filter((file) => file.folder === openFolder);
+    // a search looks in all folders and then says where a file is; otherwise only the open folder is shown
+    const here = files.map(demo.withExtras).filter((file) => text || file.folderId === openFolder)
+        .map((file) => ({ ...file, folderName: text ? folders.find((folder) => folder.id === file.folderId)?.name : null }));
     for (const type of chosenTypes) {
         if (!here.some((file) => fileTypeOf(file.title).id === type)) {
             chosenTypes.delete(type);   // e.g. the last file of that type was just deleted
@@ -93,7 +111,8 @@ function draw() {
         }
     }
 
-    drawFolders(all);
+    drawHead(current);
+    drawFolders(text);
     drawSelection();
     renderTypeTiles(tiles, here, {
         activeIds: chosenTypes,
@@ -111,13 +130,14 @@ function draw() {
         },
         onStar: FEATURES.favourites && actions.toggleStar,
         onShare: FEATURES.sharing && actions.share,
-        menuItems: (file) => actions.menuItems(file, visible,
-            FEATURES.folders && { icon: "folder", label: "Move to folder", onClick: () => move([file.id]) }),
+        menuItems: (file) => actions.menuItems(file, visible),
     });
+    $("#list-title").textContent = text ? "Found in all files" : "Files";
     count.textContent = String(visible.length);
     empty.hidden = visible.length > 0;
     empty.textContent = files.length === 0 ? "No files yet. Upload your first one."
-        : here.length === 0 ? "No files in here." : "No files match.";
+        : here.length > 0 || text ? "No files match."
+            : current ? "This folder is empty. Upload files here, or move some in from My files." : "All your files are in folders.";
 }
 
 search.addEventListener("input", draw);
@@ -133,65 +153,53 @@ sortSelect.addEventListener("change", () => {
 // ---------- selected files ----------
 
 function drawSelection() {
+    const chosen = () => files.filter((file) => selected.has(file.id));
     drawSelectionBar(selection, selected.size, {
-        onDelete: () => actions.deleteFiles(files.filter((file) => selected.has(file.id))),
+        onMove: FEATURES.folders && (() => actions.moveFiles(chosen())),
+        onDelete: () => actions.deleteFiles(chosen()),
         onClear: () => {
             selected.clear();
             draw();
         },
-    }, ...(FEATURES.folders ? [button("Move", { iconName: "folder", small: true, onClick: () => move([...selected]) })] : []));
-}
-
-// ---------- examples (js/demo.js): folders, sharing ----------
-
-function drawFolders(all) {
-    if (!FEATURES.folders) {
-        return;
-    }
-    const head = $("#folders-head");
-    const current = folders.find((folder) => folder.id === openFolder);
-    head.replaceChildren(el("h2", { class: "section-title", text: current ? `Folder: ${current.name}` : "Folders" }), sampleBadge());
-    const enter = (id) => {
-        openFolder = id;
-        draw();
-    };
-    const tile = (name, note, iconName, id) => {
-        const node = el("button", { class: "folder", attrs: { type: "button" } }, icon(iconName),
-            el("span", { class: "folder__name", text: name }), el("span", { class: "muted small", text: note }));
-        node.addEventListener("click", () => enter(id));
-        return node;
-    };
-    $("#folders").replaceChildren(...(current
-        ? [tile("Back to all files", "", "restore", null)]
-        : folders.map((folder) => {
-            const inside = all.filter((file) => file.folder === folder.id).length;
-            return tile(folder.name, inside === 1 ? "1 file" : `${inside} files`, "folder", folder.id);
-        })));
-}
-
-async function createFolder() {
-    const name = await askText({ title: "New folder", label: "Name", action: "Create", sample: true });
-    if (name) {
-        await demo.createFolder(name);
-        folders = await demo.listFolders();
-        draw();
-        sampleToast("Folder created.");
-    }
-}
-
-function move(ids) {
-    const target = (name, folderId) => button(name, {
-        iconName: "folder", onClick: async () => {
-            dialog.close();
-            await demo.moveFiles(ids, folderId);
-            selected.clear();
-            draw();
-            sampleToast("Moved.");
-        },
     });
-    const dialog = openDialog("Move to folder", { sample: true }, el("div", { class: "form" },
-        ...(openFolder ? [target("No folder", null)] : []),
-        ...folders.filter((folder) => folder.id !== openFolder).map((folder) => target(folder.name, folder.id))));
+}
+
+// ---------- folders ----------
+
+/** Title and buttons: of My files, or of the open folder. */
+function drawHead(current) {
+    const title = $("#files-title");
+    title.textContent = current ? current.name : "My files";
+    title.classList.toggle("dash__title--name", Boolean(current));
+    $("#folder-back").hidden = !current;
+    $("#upload-title").textContent = current ? "Add files to this folder" : "Add files";
+    if (current) {
+        pageActions.replaceChildren(starButton(current, forFolders),
+            menuButton(`More actions for ${current.name}`, forFolders.menuItems(current, filesInFolder(files, current))));
+    } else {
+        pageActions.replaceChildren(...(FEATURES.folders ? [button("New folder", { iconName: "plus", onClick: addFolder })] : []));
+    }
+}
+
+/** The tiles, only on the top level. A search shows the folders with a matching name. */
+function drawFolders(text) {
+    const shown = text ? folders.filter((folder) => folder.name.toLowerCase().includes(text)) : openFolder ? [] : folders;
+    $("#folders-section").hidden = shown.length === 0;
+    renderFolderTiles($("#folders"), shown, files, forFolders);
+}
+
+async function addFolder() {
+    const folder = await createFolder();
+    if (folder) {
+        toast(`Folder "${folder.name}" created.`);
+        await refreshList();
+    }
+}
+
+/** Back to My files, without the folder in the browser's history: Back can't lead to a deleted folder. */
+function leaveFolder() {
+    openFolder = null;
+    window.location.replace(MY_FILES_URL);
 }
 
 // ---------- upload ----------
@@ -226,7 +234,7 @@ uploadForm.addEventListener("submit", async (event) => {
 
     setBusy(uploadButton, true, "Uploading…");
     // the server decides about each file: 400 bad name/description, 413 too large, 415 type not allowed
-    const { done, failed } = await uploadAll(uploads, chosen, description.value.trim());
+    const { done, failed } = await uploadAll(uploads, chosen, description.value.trim(), openFolder);
     setBusy(uploadButton, false);
     uploadForm.reset();
     showChosenFile();
@@ -239,6 +247,15 @@ uploadForm.addEventListener("submit", async (event) => {
     }
     play(failed > 0 ? "error" : "done");
 });
+
+/** The results of the last upload belong to the folder it was made in; a running one stays visible. */
+function forgetUploads() {
+    if (!uploadButton.disabled) {
+        hideMessage(uploadInfo);
+        hideMessage(uploadError);
+        uploads.replaceChildren();
+    }
+}
 
 // ---------- start ----------
 
@@ -265,17 +282,21 @@ async function start() {
     $("#two-factor-text").textContent = me.twoFactorEnabled ? "2FA is on" : "2FA is off";
 
     if (FEATURES.folders) {
-        $("#folders-section").hidden = false;
-        $("#files-actions").append(button("New folder", { iconName: "plus", onClick: createFolder }));
-        folders = await demo.listFolders();
+        openFolder = openFolderId();
     }
     if (FEATURES.storage) {
         drawStorage(await demo.storage());
     }
     setupViews({ own: $("#files-view"), container: $("#view"), views: userViews(me) });
     window.addEventListener("hashchange", () => {
-        if (window.location.hash === "") {
-            refreshList();   // e.g. a star was removed on the Favourites screen
+        openFolder = FEATURES.folders ? openFolderId() : null;
+        if (openFolder || window.location.hash === "") {   // otherwise another screen is shown
+            search.value = "";
+            selected.clear();
+            chosenTypes.clear();
+            forgetUploads();
+            draw();          // at once with what is already here ...
+            refreshList();   // ... then fresh, e.g. a star was removed on the Favourites screen
         }
     });
     await refreshList();

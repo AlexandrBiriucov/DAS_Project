@@ -1,7 +1,7 @@
 // SAMPLE DATA for screens whose backend doesn't exist yet. Nothing here talks to the server and nothing is saved:
 // it lives in this tab and is gone after a reload. Everything on screen that comes from here carries sampleBadge().
 //
-// The folders are never sent anywhere. To connect a feature: add its request to js/api.js with the same name and result, use `api` instead of `demo`
+// To connect a feature: add its request to js/api.js with the same name and result, use `api` instead of `demo`
 // in the page, delete it here. When this file is empty, delete it.
 
 const MINUTE = 60_000;
@@ -10,12 +10,8 @@ const DAY = 24 * 60;
 const ago = (minutes) => new Date(Date.now() - minutes * MINUTE).toISOString();
 const answer = (value) => Promise.resolve(structuredClone(value));   // like a server: a promise and a copy
 
-let nextId = 100;
+// ---------- files: sharing (kept by the id of a real file) ----------
 
-// ---------- files: folders, sharing (kept by the id of a real file) ----------
-
-const folders = [{ id: "f1", name: "Documents" }, { id: "f2", name: "University" }, { id: "f3", name: "Photos" }];
-const folderOf = new Map();
 const shares = new Map();   // file id → { people: [email], link: null | {expires, password, limit} }
 
 const sharedWithMe = [
@@ -42,22 +38,11 @@ function removeFrom(list, id) {
 }
 
 export const demo = {
-    /** A real file from the server plus what only exists here: folder, sharing. */
+    /** A real file from the server plus what only exists here: sharing. */
     withExtras: (file) => ({
         ...file,
-        folder: folderOf.get(file.id) ?? null,
         sharedCount: (shares.get(file.id)?.people.length ?? 0) + (shares.get(file.id)?.link ? 1 : 0),
     }),
-
-    listFolders: () => answer(folders),
-    createFolder: (name) => {
-        folders.push({ id: `f${nextId++}`, name });
-        return answer(null);
-    },
-    moveFiles: (fileIds, folderId) => {
-        fileIds.forEach((id) => (folderId ? folderOf.set(id, folderId) : folderOf.delete(id)));
-        return answer(null);
-    },
 
     sharing: (fileId) => answer(shares.get(fileId) ?? { people: [], link: null }),
     saveSharing: (fileId, sharing) => {

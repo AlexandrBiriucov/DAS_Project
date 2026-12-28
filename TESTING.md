@@ -342,9 +342,9 @@ curl.exe -i -b alice-cookies.txt http://localhost:8080/files
 ```
 Expected: `200` and a JSON array of **only the logged-in user's** files, newest first, for example:
 ```json
-[{"id":"3f2c…","title":"secret.txt","description":"my notes","createdAt":"2026-12-08T10:15:30.123456Z","favourite":false}]
+[{"id":"3f2c…","title":"secret.txt","description":"my notes","createdAt":"2026-12-08T10:15:30.123456Z","favourite":false,"folderId":null}]
 ```
-- Exactly five fields per file: `id`, `title`, `description`, `createdAt` (ISO-8601, UTC), `favourite` (star, from RF.2).
+- Exactly six fields per file: `id`, `title`, `description`, `createdAt` (ISO-8601, UTC), `favourite` (star, from RF.2), `folderId` (from FO.3, `null` = in no folder).
 - `description` is always present; it is `null` when the file was uploaded without one.
 - Never `path` (the stored file name) and never the owner id.
 - A user without files gets `[]`. There is no way to ask for someone else's list: the owner comes from the session.
@@ -364,6 +364,53 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 - "Not found", "not yours" and an invalid id all give the same `404 {"error":"Not found"}`, like download.
 - The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
   `docker compose exec jiggly-pocket ls /data/uploads`.
+
+### Folders (FO.2–FO.6)
+
+On the page (**My files**):
+1. **New folder** → a name → **Create**. The same name again ("photos" for "Photos"): the window stays open and says why.
+2. **...** next to a file → **Move to folder**, or tick several files → **Move**. The window can create a new folder too.
+3. Click a folder: only its files, and **Add files to this folder** uploads straight into it. **← My files** or the browser's
+   Back button leads back. Moving a file to **My files** takes it out again.
+4. The star and **...** of a folder: starred folders come first and are listed under **Favourites** (tabs All, Folders, Files);
+   rename; **Delete folder** keeps the files, they are in My files afterwards.
+5. **Search** looks in all folders and shows where a file is ("in Photos").
+
+The same by hand. Logged in as a normal user, F12 → Console:
+
+```js
+const xsrf = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
+const create = async (name) => { const r = await fetch('/folders', {method: 'POST', body: JSON.stringify({name}),
+  headers: {'X-XSRF-TOKEN': xsrf, 'Content-Type': 'application/json'}}); return [r.status, await r.text()]; };
+await create('University')      // 201 and the id
+await create('UNIVERSITY')      // 409, the name is taken
+await create('a/b')             // 400
+console.table(await (await fetch('/folders')).json())
+```
+Logged in as somebody else, the same `fetch('/folders')` doesn't show these folders.
+
+Move the newest file into the first folder and out again (FO.3; same console, at least one uploaded file):
+```js
+const token = () => decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1])
+const [file] = await (await fetch('/files')).json(), [folder] = await (await fetch('/folders')).json()
+const move = async (folderId) => (await fetch(`/files/${file.id}/folder`, {method: 'PUT', body: JSON.stringify({folderId}),
+  headers: {'Content-Type': 'application/json', 'X-XSRF-TOKEN': token()}})).status
+await move(folder.id)               // 204
+await move(crypto.randomUUID())     // 404: no such folder (the same for somebody else's)
+console.table(await (await fetch('/files')).json())   // folderId is filled
+(await fetch(`/files/${file.id}/folder`, {method: 'DELETE', headers: {'X-XSRF-TOKEN': token()}})).status   // 204, folderId is null again
+```
+
+Rename, star and delete the first folder (FO.4; same console, after the lines above):
+```js
+const change = async (method, path, body) => (await fetch(`/folders/${folder.id}${path}`, {method,
+  body: body && JSON.stringify(body), headers: {'Content-Type': 'application/json', 'X-XSRF-TOKEN': token()}})).status
+await change('PUT', '/name', {name: 'Holidays'})        // 204
+await change('PUT', '/favourite', {favourite: true})    // 204
+console.table(await (await fetch('/folders')).json())   // new name, favourite is true
+await change('DELETE', '')                              // 204, its files are still in /files with folderId null
+await change('DELETE', '')                              // 404, already gone
+```
 
 ### Star a file (`PUT /files/{id}/favourite`)
 
@@ -616,7 +663,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
    A click on the **name** shows images and text in a window. **...** → **Delete** (or tick several files → **Delete**)
    asks for confirmation, then removes the rows and the encrypted files for good.
-   **Planned features** (folders, sharing, trash, storage, delete account) are hidden until their server
+   **Planned features** (sharing, trash, storage, delete account) are hidden until their server
    part exists: `js/features.js`. To see their screens with sample data, set the switch to `true` there and refresh (don't
    commit that). `allScreens: true` also shows a page with every screen. An admin lands on the real **Users** page.
 5. **Settings** (menu): your email; **Appearance**: six themes, the new colors spread from the clicked card (kept in this browser, cookie `theme`);
@@ -650,7 +697,9 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 | Edited display cookies are harmless (UX.5) | F12 → Console: `document.cookie='theme=<b>x; Path=/'; document.cookie='volume=abc; Path=/'`, reload | default colors, normal volume, no error; the value is never shown on the page |
 | No sound or motion when off (UX.5) | Settings: turn off **Sounds** and **Animations**, click around, reload | silent, nothing moves, still off after the reload |
 | Preview never runs a file (UX.6) | upload a `.txt` with `<script>alert(1)</script>`, click its name | the text is shown, no alert |
-| Sample features send nothing (UX.6) | switch `folders` and `sharing` on in `js/features.js`, F12 → Network, create a folder and share a file | no request at all |
+| Sample features send nothing (UX.6) | switch `sharing` on in `js/features.js`, F12 → Network, share a file | no request at all |
+| Folder names are only text (FO.6) | create a folder called `<img src=x onerror=alert(1)>`, open it, rename it, move a file into it | shown as exactly that text everywhere, no alert |
+| Folders of others (FO.6) | open `/files.html#folder/` + the id of somebody else's folder (or any other id) | "This folder doesn't exist any more", back in My files |
 | Session ended (UX.6) | log out in a second tab, reload `/files.html` in the first | login page with "Please log in. Your session has ended ..." |
 | Sort does not ask the server (UX.1) | F12 → Network on `/files.html`, change **Sort** | no new request; the list is reordered |
 | Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |
@@ -684,7 +733,7 @@ docker compose exec postgres psql -U jiggly -d jiggly -c "\d users"
 docker compose exec postgres psql -U jiggly -d jiggly -c "\d documents"
 docker compose exec postgres psql -U jiggly -d jiggly -c "select version, description, success from flyway_schema_history;"
 ```
-Expected: tables `users`, `documents` and `flyway_schema_history`; Flyway versions 1 to 7, all `t`. From V4 also
+Expected: tables `users`, `documents`, `folders` (from V9) and `flyway_schema_history`; Flyway versions 1 to 9, all `t`. From V4 also
 `pending_logins`: logins that still wait for the 2FA code, with the number of codes tried (5 at most).
 
 Sessions (from V5, table `spring_session`): log in, stop the app (Ctrl+C), start it again, reload the page → still logged
@@ -813,16 +862,16 @@ Import `postman/Jiggly.postman_collection.json` (Postman: **Import** → pick th
 `https://localhost` (mode B); change it in the collection's **Variables** tab to `http://localhost:8080` for mode A.
 For mode B turn off **Settings → General → SSL certificate verification** (we made the certificate ourselves); turn it on
 again afterwards.
-A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST and DELETE sends it.
+A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST, PUT and DELETE sends it.
 Run the folders top to bottom (Postman has one cookie jar, so one session at a time); each request has a test on the expected status (see the **Test Results** tab).
 
 | Folder | Requests | Expected |
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
-| 2. Alice: files | Upload file (pick a file in Body) → Star the file (204) → Rename the file (204) → a refused name (400) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt`/`favourite` |
+| 2. Alice: files | Upload file (pick a file in Body) → Star the file (204) → Rename the file (204) → a refused name (400) → Create a folder (201), the same name again (409), put the file in (204), star and rename the folder (204), List my folders → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt`/`favourite`/`folderId` |
 | 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401, 401 | as in each request's name |
-| 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
-| 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
+| 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** → the same with Alice's folder → Bob uploads his own file → **Demo: Bob puts his own file into Alice's folder -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404, 201, 404 |
+| 5. Alice: delete her file | Get CSRF token → Login Alice → take the file out of the folder and put it back → **Delete the folder** → the file outlives its folder → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 204, 204, 204, 200, 200, 204, 404, 200 without `{{fileId}}` |
 | 6. 2FA (Carol) | see below | as in each request's name |
 
 **Folder 6: 2FA demo.** Its own user Carol (`{{carolEmail}}`), so Alice and Bob keep logging in without a code.
@@ -882,6 +931,7 @@ design).
 | Mode A: login gives `403 Forbidden` right after using mode B in the same browser | Cookies ignore the port, so both modes share them. Delete the cookies of `localhost` (F12 → Application), or open `http://127.0.0.1:8080`. |
 | `502 Bad Gateway` on `https://localhost` | The app is still starting (about 20 seconds) or has stopped: `docker compose logs jiggly-pocket`. |
 | Every POST gives `403 Forbidden` | The CSRF header is empty: run `Get-Xsrf alice-cookies.txt`; if it prints nothing, get a token first (`/auth/csrf`) or paste the `Get-Xsrf` function into this window. |
+| `Internal server error` only in your own jar, the tests are green | VS Code compiled into `target\classes` with its own compiler. Stop the app and build from zero: `.\mvnw.cmd -pl jiggly-pocket -am clean package -DskipTests` |
 | Download gives 404 for your own file | Uploaded in the other mode (separate upload folders, section 9), or wrong id (use the document id from the upload response). |
 | psql prints `>>` or does nothing | The command was cut off; copy the whole line, ending with the closing `"`. |
 

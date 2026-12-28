@@ -1,6 +1,6 @@
 // Windows over the page: the browser's own <dialog> (keeps the focus inside, closes with Esc).
 import { el } from "../dom.js";
-import { button, field, iconButton, sampleBadge } from "./ui.js";
+import { button, iconButton, sampleBadge } from "./ui.js";
 
 /** Opens a window and returns {close}. onClose runs however it was closed. */
 export function openDialog(title, { sample, wide, onClose } = {}, ...children) {
@@ -38,21 +38,5 @@ export function confirmDialog({ title, text, action, sample, kind = "danger" }) 
                         dialog.close();
                     },
                 })));
-    });
-}
-
-/** One text field. Resolves to the trimmed text, or null when cancelled. */
-export function askText({ title, label, value = "", action, sample }) {
-    return new Promise((resolve) => {
-        let result = null;
-        const input = field(label, { name: "text", value, required: true, maxlength: 255, autocomplete: "off" });
-        const form = el("form", { class: "form", attrs: { method: "dialog" } }, input,
-            el("div", { class: "actions actions--end" },
-                button("Cancel", { onClick: () => dialog.close() }), button(action, { kind: "primary", type: "submit" })));
-        form.addEventListener("submit", () => {
-            result = form.elements.text.value.trim() || null;
-        });
-        const dialog = openDialog(title, { sample, onClose: () => resolve(result) }, form);
-        form.elements.text.select();
     });
 }

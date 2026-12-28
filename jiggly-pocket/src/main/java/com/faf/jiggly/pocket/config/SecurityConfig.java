@@ -75,7 +75,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, PUBLIC_STATIC_FILES).permitAll()
                         .requestMatchers("/error").permitAll()
                         // separation of duties: files are for normal users only, an admin has none
-                        .requestMatchers("/files", "/files/**").hasRole("USER")
+                        .requestMatchers("/files", "/files/**", "/folders", "/folders/**").hasRole("USER")
                         // an admin can lock everyone out, so a password alone is not enough: 2FA is required
                         .requestMatchers("/admin", "/admin/**").access(AuthorizationManagers.allOf(
                                 AuthorityAuthorizationManager.hasRole("ADMIN"),

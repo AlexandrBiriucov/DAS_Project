@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Checks that Flyway's migrations (V1 tables, V2 TOTP columns, V3 roles, V4 pending logins, V5 sessions, V6 login attempts, V7 audit log) created the schema from CLAUDE.md on a real Postgres,
+ * Checks that Flyway's migrations (V1 tables, V2 TOTP columns, V3 roles, V4 pending logins, V5 sessions, V6 login attempts, V7 audit log, V8 favourites, V9 folders) created the schema from CLAUDE.md on a real Postgres,
  * and that the database itself enforces the constraints (not only the Java code).
  * Each test runs in a transaction that is rolled back, so no rows are left behind.
  */
@@ -42,7 +42,7 @@ class DatabaseSchemaTests {
                 "select version || ' ' || success from flyway_schema_history where version is not null order by installed_rank",
                 String.class);
 
-        assertThat(applied).containsExactly("1 true", "2 true", "3 true", "4 true", "5 true", "6 true", "7 true", "8 true");
+        assertThat(applied).containsExactly("1 true", "2 true", "3 true", "4 true", "5 true", "6 true", "7 true", "8 true", "9 true");
     }
 
     @Test
@@ -69,7 +69,18 @@ class DatabaseSchemaTests {
                 "path character varying(64) not null",
                 "description character varying(500) null",
                 "created_at timestamp with time zone not null default now()",
-                "favourite boolean not null default false");
+                "favourite boolean not null default false",
+                "folder_id uuid null");
+    }
+
+    @Test
+    void foldersTableHasExpectedColumns() {
+        assertThat(columns("folders")).containsExactly(
+                "id uuid not null",
+                "user_id uuid not null",
+                "name character varying(100) not null",
+                "favourite boolean not null default false",
+                "created_at timestamp with time zone not null default now()");
     }
 
     @Test
@@ -111,18 +122,14 @@ class DatabaseSchemaTests {
                 "documents.id PRIMARY KEY",
                 "documents.path UNIQUE");
 
-        // foreign key documents.user_id -> users.id; deleting a user deletes their documents
+        // deleting a user deletes their documents; deleting a folder only empties folder_id, and the owner must match (V9)
         var foreignKeys = jdbc.queryForList("""
-                select kcu.column_name || ' -> ' || ccu.table_name || '.' || ccu.column_name
-                       || ' on delete ' || rc.delete_rule
-                from information_schema.referential_constraints rc
-                join information_schema.key_column_usage kcu
-                  on kcu.constraint_name = rc.constraint_name and kcu.table_schema = rc.constraint_schema
-                join information_schema.constraint_column_usage ccu
-                  on ccu.constraint_name = rc.constraint_name and ccu.table_schema = rc.constraint_schema
-                where kcu.table_schema = 'public' and kcu.table_name = 'documents'
+                select pg_get_constraintdef(oid) from pg_constraint
+                where conrelid = 'public.documents'::regclass and contype = 'f'
                 """, String.class);
-        assertThat(foreignKeys).containsExactly("user_id -> users.id on delete CASCADE");
+        assertThat(foreignKeys).containsExactlyInAnyOrder(
+                "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
+                "FOREIGN KEY (folder_id, user_id) REFERENCES folders(id, user_id) ON DELETE SET NULL (folder_id)");
 
         // index for looking up a user's documents
         var indexes = jdbc.queryForList(

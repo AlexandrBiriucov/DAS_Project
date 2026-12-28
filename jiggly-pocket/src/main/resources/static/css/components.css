@@ -309,6 +309,7 @@
 .icon--link { --icon: url("/img/icon-link.svg"); }
 .icon--grid { --icon: url("/img/icon-grid.svg"); }
 .icon--restore { --icon: url("/img/icon-restore.svg"); }
+.icon--back { --icon: url("/img/icon-back.svg"); }
 
 /* colors of a file type, used by the tiles and the file rows */
 .type--image { background-color: var(--type-image-bg); color: var(--type-image); }

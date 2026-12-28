@@ -30,4 +30,10 @@ public interface DocumentRepository {
 
     /** Changes the name. False if there is no such file or it belongs to somebody else. */
     boolean rename(UserId owner, UUID id, String title);
+
+    /** Puts the file into the folder. False if the file or the folder doesn't exist or belongs to somebody else. */
+    boolean moveToFolder(UserId owner, UUID id, UUID folderId);
+
+    /** Takes the file out of its folder, if it is in one. False if there is no such file or it belongs to somebody else. */
+    boolean removeFromFolder(UserId owner, UUID documentId);
 }

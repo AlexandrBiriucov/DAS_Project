@@ -60,6 +60,10 @@ public class DocumentJpaEntity implements Persistable<UUID> {
     @Column(name = "favourite", nullable = false, insertable = false, updatable = false)
     private boolean favourite;
 
+    /**the folder id, the file can exist outside the folder so its nullabe=true */
+    @Column(name = "folder_id",insertable = false, updatable = false)
+    private UUID folderId;
+    
     /** Ids come from the domain, so tell Spring Data a new document is an INSERT, never a merge (see UserJpaEntity). */
     @Transient
     private boolean newEntity;
@@ -117,5 +121,9 @@ public class DocumentJpaEntity implements Persistable<UUID> {
 
     public boolean isFavourite() {
         return favourite;
+    }
+
+    public UUID getFolderId(){
+        return folderId;
     }
 }
