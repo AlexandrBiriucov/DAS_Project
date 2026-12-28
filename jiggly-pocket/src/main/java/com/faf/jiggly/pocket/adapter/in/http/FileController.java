@@ -69,7 +69,7 @@ public class FileController {
     }
 
     /**
-     * One entry of GET /files. Only these sixx fields are ever sent: never {@code path} (the stored
+     * One entry of GET /files. Only these six fields are ever sent: never {@code path} (the stored
      * file name) or the owner id. {@code description} is always present, {@code null} when there is none.
      */
     public record FileListItem(String id, String title, String description, Instant createdAt, boolean favourite,String folderId) {}
@@ -235,6 +235,42 @@ public class FileController {
             return notFound();
         }
         if (!documentService.setFavourite(user.userId(), documentId, request.favourite())) {
+            return notFound();
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    /** A {@code String}, not a {@code UUID}: an invalid id gets the same 404 as an unknown one. */
+    public record FolderRequest(@NotNull(message = "folderId is required") String folderId) {}
+
+    /** Puts the file into a folder: 204. The same 404 whether the file or the folder is unknown or somebody else's. */
+    @PutMapping("/{id}/folder")
+    public ResponseEntity<?> moveToFolder(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                          @Valid @RequestBody FolderRequest request) {
+        UUID documentId;
+        UUID folderId;
+        try {
+            documentId = UUID.fromString(id);
+            folderId = UUID.fromString(request.folderId());
+        } catch (IllegalArgumentException e) {
+            return notFound();
+        }
+        if (!documentService.moveToFolder(user.userId(), documentId, folderId)) {
+            return notFound();
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Takes the file out of its folder: 204, also if it was in none. The file itself stays. */
+    @DeleteMapping("/{id}/folder")
+    public ResponseEntity<?> removeFromFolder(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
+        UUID documentId;
+        try {
+            documentId = UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            return notFound();
+        }
+        if (!documentService.removeFromFolder(user.userId(), documentId)) {
             return notFound();
         }
         return ResponseEntity.noContent().build();

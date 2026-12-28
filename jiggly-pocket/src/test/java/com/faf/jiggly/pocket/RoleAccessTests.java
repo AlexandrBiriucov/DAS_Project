@@ -182,6 +182,8 @@ class RoleAccessTests {
                 admin.send("GET", "/files/" + fileId),
                 admin.send("PUT", "/files/" + fileId + "/favourite", "application/json", "{\"favourite\":true}"),
                 admin.send("PUT", "/files/" + fileId + "/name", "application/json", "{\"name\":\"x\"}"),
+                admin.send("PUT", "/files/" + fileId + "/folder", "application/json", "{\"folderId\":\"" + UUID.randomUUID() + "\"}"),
+                admin.send("DELETE", "/files/" + fileId + "/folder"),
                 admin.send("DELETE", "/files/" + fileId),
                 admin.send("GET", "/folders"),
                 admin.send("POST", "/folders", "application/json", "{\"name\":\"x\"}"))) {

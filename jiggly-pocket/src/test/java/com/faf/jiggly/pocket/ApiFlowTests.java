@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1081,6 +1082,133 @@ class ApiFlowTests {
         list = json(get(alice, "/files"));
         assertThat(titles(list)).containsExactly("outside.txt", "inside.txt");   // the file outlives its folder
         assertThat(list.get(1).get("folderId").isNull()).isTrue();
+    }
+
+    private String newFolder(HttpClient client, String name) throws Exception {
+        return extractId(postJson(client, "/folders", "{\"name\":\"" + name + "\"}"));
+    }
+
+    private HttpResponse<byte[]> moveTo(HttpClient client, String file, String folder) throws Exception {
+        return put(client, "/files/" + file + "/folder", "{\"folderId\":\"" + folder + "\"}", csrfToken(client));
+    }
+
+    /** What the database says, whoever asks. Null: in no folder. */
+    private String folderOf(String file) {
+        var folder = jdbc.queryForObject("select folder_id from documents where id = ?", UUID.class, UUID.fromString(file));
+        return folder == null ? null : folder.toString();
+    }
+
+    private static void assertNotFound(HttpResponse<byte[]> response, String what) {
+        assertThat(response.statusCode()).as(what).isEqualTo(404);
+        assertThat(body(response)).as(what).isEqualTo("{\"error\":\"Not found\"}");
+    }
+
+    @Test
+    void ownerMovesAFileIntoAFolderAndOutAgain() throws Exception {
+        var alice = loggedIn();
+        var file = extractId(upload(alice, "a.txt", "data".getBytes()));
+        var other = extractId(upload(alice, "b.txt", "data".getBytes()));
+        var photos = newFolder(alice, "Photos");
+        var work = newFolder(alice, "Work");
+        moveTo(alice, other, photos);
+
+        for (var folder : List.of(photos, photos, work)) {   // also twice the same, and straight into another one
+            var response = moveTo(alice, file, folder);
+            assertThat(response.statusCode()).isEqualTo(204);
+            assertThat(response.body()).isEmpty();
+            assertThat(json(get(alice, "/files")).get(1).get("folderId").asString()).isEqualTo(folder);
+        }
+
+        for (int i = 0; i < 2; i++) {   // the second time it is in no folder, which is not an error
+            assertThat(delete(alice, "/files/" + file + "/folder", csrfToken(alice)).statusCode()).isEqualTo(204);
+            assertThat(folderOf(file)).isNull();
+        }
+        assertThat(folderOf(other)).isEqualTo(photos);                        // only this one file was moved
+        assertThat(body(get(alice, "/files/" + file))).isEqualTo("data");     // taken out, not deleted
+    }
+
+    @Test
+    void nobodyCanMoveSomebodyElsesFile() throws Exception {
+        var alice = loggedIn();
+        var bob = loggedIn();
+        var file = extractId(upload(alice, "a.txt", "data".getBytes()));
+        var alicesFolder = newFolder(alice, "Photos");
+        var bobsFolder = newFolder(bob, "Photos");
+        moveTo(alice, file, alicesFolder);
+
+        for (var target : List.of(file, UUID.randomUUID().toString(), "abc", "%27%20or%201=1")) {
+            assertNotFound(moveTo(bob, target, bobsFolder), target);
+            assertNotFound(delete(bob, "/files/" + target + "/folder", csrfToken(bob)), target);
+        }
+        assertThat(folderOf(file)).isEqualTo(alicesFolder);
+    }
+
+    @Test
+    void nobodyCanPutAFileIntoSomebodyElsesFolder() throws Exception {
+        var alice = loggedIn();
+        var bob = loggedIn();
+        var alicesFolder = newFolder(alice, "Photos");
+        var bobsFile = extractId(upload(bob, "b.txt", "data".getBytes()));
+
+        // the same answer for all of them, so Bob can't find out which folders exist
+        for (var folder : List.of(alicesFolder, UUID.randomUUID().toString(), "abc", "", "' or 1=1")) {
+            assertNotFound(moveTo(bob, bobsFile, folder), folder);
+        }
+        assertThat(folderOf(bobsFile)).isNull();
+    }
+
+    @Test
+    void movingNeedsLoginTokenAndAFolder() throws Exception {
+        var alice = loggedIn();
+        var file = extractId(upload(alice, "a.txt", "data".getBytes()));
+        var folder = newFolder(alice, "Photos");
+        var path = "/files/" + file + "/folder";
+        var json = "{\"folderId\":\"" + folder + "\"}";
+
+        var stranger = newClient();
+        assertThat(put(stranger, path, json, csrfToken(stranger)).statusCode()).isEqualTo(401);
+        assertThat(delete(stranger, path, csrfToken(stranger)).statusCode()).isEqualTo(401);
+        assertThat(put(alice, path, json, null).statusCode()).isEqualTo(403);
+        for (var bad : List.of("{}", "{\"folderId\":null}", "{\"folderId\":{}}", "")) {
+            assertThat(put(alice, path, bad, csrfToken(alice)).statusCode()).as(bad).isEqualTo(400);
+        }
+        assertThat(body(put(alice, path, "{}", csrfToken(alice)))).isEqualTo("{\"error\":\"folderId is required\"}");
+        assertThat(folderOf(file)).isNull();
+
+        moveTo(alice, file, folder);
+        assertThat(delete(alice, path, null).statusCode()).isEqualTo(403);
+        assertThat(folderOf(file)).isEqualTo(folder);
+    }
+
+    /** The query still sees the folder, but it's gone before the file is in it: 404 like any missing folder, no 500. */
+    @Test
+    void folderDeletedAtTheSameMomentIsNotFound() throws Exception {
+        var alice = loggedIn();
+        var file = extractId(upload(alice, "a.txt", "data".getBytes()));
+        var folder = newFolder(alice, "Photos");
+        csrfToken(alice);
+
+        try (var threads = Executors.newSingleThreadExecutor(); var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var statement = connection.prepareStatement("delete from folders where id = ?")) {
+                statement.setObject(1, UUID.fromString(folder));
+                assertThat(statement.executeUpdate()).isEqualTo(1);   // deleted, but not committed yet
+            }
+            var move = threads.submit(() -> moveTo(alice, file, folder));
+            try {
+                var end = Instant.now().plusSeconds(10);
+                while (jdbc.queryForObject("select count(*) from pg_stat_activity where wait_event_type = 'Lock' "
+                        + "and query like 'update documents%'", Integer.class) == 0) {
+                    assertThat(Instant.now()).as("the move never waited for the folder").isBefore(end);
+                    Thread.sleep(20);
+                }
+            } finally {
+                connection.commit();
+                connection.setAutoCommit(true);
+            }
+            assertNotFound(move.get(), "folder deleted meanwhile");
+        }
+        assertThat(folderOf(file)).isNull();
     }
 
     // ---------- favourites (RF.2) ----------

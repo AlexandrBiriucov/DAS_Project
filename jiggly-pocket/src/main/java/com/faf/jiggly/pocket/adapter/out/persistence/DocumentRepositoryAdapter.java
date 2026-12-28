@@ -4,6 +4,8 @@ import com.faf.jiggly.pocket.domain.model.Document;
 import com.faf.jiggly.pocket.domain.model.DocumentSummary;
 import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.DocumentRepository;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -19,6 +21,9 @@ import java.util.stream.Collectors;
  */
 @Component
 public class DocumentRepositoryAdapter implements DocumentRepository {
+
+    /** Name of the foreign key on (folder_id, user_id) in V9__add_folders.sql. */
+    static final String FOLDER_FOREIGN_KEY = "documents_folder_of_same_owner";
 
     private final SpringDataDocumentRepository jpa;
     private final DocumentConverter converter;
@@ -75,5 +80,23 @@ public class DocumentRepositoryAdapter implements DocumentRepository {
     @Override
     public boolean rename(UserId owner, UUID id, String title) {
         return jpa.rename(id, owner.id(), title) == 1;
+    }
+
+    @Override
+    public boolean removeFromFolder(UserId owner, UUID documentId) {
+        return jpa.removeFromFolder(documentId, owner.id()) == 1;
+    }
+
+    @Override
+    public boolean moveToFolder(UserId owner, UUID id, UUID folderId) {
+        try {
+            return jpa.moveToFolder(id, owner.id(), folderId) == 1;
+        } catch (DataIntegrityViolationException e) {
+            if (e.getCause() instanceof ConstraintViolationException violation
+                    && FOLDER_FOREIGN_KEY.equalsIgnoreCase(violation.getConstraintName())) {
+                return false;   // the folder was deleted at the same moment
+            }
+            throw e;   // anything else is a real problem
+        }
     }
 }

@@ -48,6 +48,16 @@ public class DocumentService {
         return documentRepository.setFavourite(owner, id, favourite);
     }
 
+    /** Puts one of the owner's files into one of the owner's folders. False: no such file or folder, or somebody else's. */
+    public boolean moveToFolder(UserId owner, UUID id, UUID folderId) {
+        return documentRepository.moveToFolder(owner, id, folderId);
+    }
+
+    /** Takes one of the owner's files out of its folder. False: no such file, or somebody else's. */
+    public boolean removeFromFolder(UserId owner, UUID documentId) {
+        return documentRepository.removeFromFolder(owner, documentId);
+    }
+
     /**
      * Gives one of the owner's files a new name; the ending always stays (see {@link FileName}). False: no such file, or
      * somebody else's.

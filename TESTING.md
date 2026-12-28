@@ -380,6 +380,18 @@ console.table(await (await fetch('/folders')).json())
 ```
 Logged in as somebody else, the same `fetch('/folders')` doesn't show these folders.
 
+Move the newest file into the first folder and out again (FO.3; same console, at least one uploaded file):
+```js
+const token = () => decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1])
+const [file] = await (await fetch('/files')).json(), [folder] = await (await fetch('/folders')).json()
+const move = async (folderId) => (await fetch(`/files/${file.id}/folder`, {method: 'PUT', body: JSON.stringify({folderId}),
+  headers: {'Content-Type': 'application/json', 'X-XSRF-TOKEN': token()}})).status
+await move(folder.id)               // 204
+await move(crypto.randomUUID())     // 404: no such folder (the same for somebody else's)
+console.table(await (await fetch('/files')).json())   // folderId is filled
+(await fetch(`/files/${file.id}/folder`, {method: 'DELETE', headers: {'X-XSRF-TOKEN': token()}})).status   // 204, folderId is null again
+```
+
 ### Star a file (`PUT /files/{id}/favourite`)
 
 On the page: click the star of a file in **My files**: it moves to the top, also after a reload, and is listed under

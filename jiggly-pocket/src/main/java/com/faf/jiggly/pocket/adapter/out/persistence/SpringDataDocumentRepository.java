@@ -51,4 +51,20 @@ interface SpringDataDocumentRepository extends JpaRepository<DocumentJpaEntity, 
     @Transactional
     @Query("update DocumentJpaEntity d set d.title = :title where d.id = :id and d.userId = :userId")
     int rename(@Param("id") UUID id, @Param("userId") UUID userId, @Param("title") String title);
+
+    /**
+     * Two ids come from the user, so both are checked: the file and the folder must belong to them.
+     * Returns 1, or 0 if one of them doesn't exist or isn't this user's.
+     */
+    @Modifying
+    @Transactional
+    @Query("update DocumentJpaEntity d set d.folderId = :folderId where d.id = :id and d.userId = :userId "
+            + "and exists (select f from FolderJpaEntity f where f.id = :folderId and f.userId = :userId)")
+    int moveToFolder(@Param("id") UUID id, @Param("userId") UUID userId, @Param("folderId") UUID folderId);
+
+    /** Empties the folder field of this one file; the folder itself doesn't change. */
+    @Modifying
+    @Transactional
+    @Query("update DocumentJpaEntity d set d.folderId = null where d.id = :documentId and d.userId = :userId")
+    int removeFromFolder(@Param("documentId") UUID documentId, @Param("userId") UUID userId);
 }

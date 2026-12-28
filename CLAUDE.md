@@ -284,12 +284,12 @@ Rules for both: only the owner, from the session; somebody else's, unknown and i
 
 - RF.6 — DONE (the user's wish after using it, 2026-12-28): the Favourites page has the same actions as My files (preview, download, rename, star, delete, several at once). They are in one place, `js/components/file-actions.js`: a new action for files goes there (or as an extra item, like "Move to folder"), so every page with files gets it. The screen itself is `js/pages/favourites.js`. Checked in the browser with real clicks, also with HTML as a file name and a file already deleted in another window.
 
-## Phase Folders — FO.1, FO.2 and FO.3a DONE, next: FO.3b, branch `feature/folders`
+## Phase Folders — FO.1–FO.3 DONE, next: FO.4, branch `feature/folders`
 Decided with the user (2026-12-28): one level, a file is in one folder or in none; deleting a folder keeps its files (they move back to My files, with their star); the same user can't have a folder name twice ("Photos" = "photos"); folders can have a star too; inside a folder all file actions work as in My files. Folders stay hidden (`js/features.js`) until FO.6, so every step can be merged. Rules as for files: owner only from the session, somebody else's/unknown/invalid ids → the same 404, CSRF, admins 403, one `UPDATE ... where id and userId`.
 - FO.1 — DONE: `V9__add_folders.sql`. The foreign key of `documents` is `(folder_id, user_id)` → `folders (id, user_id)`: the database itself refuses a file in somebody else's folder. `on delete set null (folder_id)` keeps the files. Unique index on `(user_id, lower(name))`. No Java code uses it yet. Tests: `FolderSchemaTests` (upgrade V8 → V9, all rules), `DatabaseSchemaTests`.
 - FO.2 — DONE: `GET /folders`, `POST /folders` (`FolderController` → `FolderService` → `FolderRepository`). Name: 1–100 characters, same rules as file names (`InputRules.FILE_NAME`), spaces around it removed. Whether a name is taken is decided only by the unique index, so 20 equal requests at once give one folder. At most 100 folders per user (409; not exact for requests at the same moment, harmless). Not in the audit log (not security-relevant, like the star). Tests: `FolderApiTests`, admins in `RoleAccessTests`.
 - FO.3a — DONE (written by the user): `folderId` in `GET /files` (`null` = in no folder). The entity never writes the column, like the star. Test: `listTellsTheFolderOfEachFile` in `ApiFlowTests`.
-- FO.3b — move a file into a folder and out again.
+- FO.3b — DONE (mostly written by the user): `PUT` and `DELETE /files/{id}/folder`. One UPDATE checks that the file AND the folder belong to the user (`exists` on `folders`). A folder deleted at the same moment is refused by the foreign key; `DocumentRepositoryAdapter` turns exactly that into the same 404. Not in the audit log (not security-relevant). Tests: "folders" in `ApiFlowTests`, admins in `RoleAccessTests`.
 - FO.4 — rename, star and delete a folder.
 - FO.5 — Postman (incl. "Bob can't use Alice's folder"), API contract, threat model note.
 - FO.6 — the pages: folders in My files, starred ones first; Favourites with the tabs All, Folders, Files; switch `folders` to `true`.
@@ -362,6 +362,8 @@ Files (logged in as USER; an admin gets 403 `{"error":"Forbidden"}`):
 - `DELETE /files/{id}` → 204; 404 `{"error":"Not found"}`.
 - `PUT /files/{id}/favourite` `{"favourite":true}` (or `false`) → 204, also if nothing changed; 404 like above; 400 `{"error":"favourite is required"}`.
 - `PUT /files/{id}/name` `{"name":"contract"}` (without the ending, the server adds the old one) → 204; 404 like above; 400 with a text (empty, quotes, slashes or control characters, over 255 characters with the ending, an ending for a file that has none).
+- `PUT /files/{id}/folder` `{"folderId":"..."}` → 204, also if it already is in there or in another folder; 404 like above, the same for an unknown, invalid or somebody else's folder; 400 `{"error":"folderId is required"}`.
+- `DELETE /files/{id}/folder` → 204, also if it is in no folder: takes the file out, never deletes it; 404 like above.
 
 Folders (logged in as USER; an admin gets 403 `{"error":"Forbidden"}`):
 - `GET /folders` → 200 `[{"id","name","favourite","createdAt"}]`, sorted by name.
