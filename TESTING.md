@@ -342,9 +342,9 @@ curl.exe -i -b alice-cookies.txt http://localhost:8080/files
 ```
 Expected: `200` and a JSON array of **only the logged-in user's** files, newest first, for example:
 ```json
-[{"id":"3f2c…","title":"secret.txt","description":"my notes","createdAt":"2026-12-08T10:15:30.123456Z","favourite":false}]
+[{"id":"3f2c…","title":"secret.txt","description":"my notes","createdAt":"2026-12-08T10:15:30.123456Z","favourite":false,"folderId":null}]
 ```
-- Exactly five fields per file: `id`, `title`, `description`, `createdAt` (ISO-8601, UTC), `favourite` (star, from RF.2).
+- Exactly six fields per file: `id`, `title`, `description`, `createdAt` (ISO-8601, UTC), `favourite` (star, from RF.2), `folderId` (from FO.3, `null` = in no folder).
 - `description` is always present; it is `null` when the file was uploaded without one.
 - Never `path` (the stored file name) and never the owner id.
 - A user without files gets `[]`. There is no way to ask for someone else's list: the owner comes from the session.

@@ -41,6 +41,8 @@ public class DocumentConverter {
                 entity.getTitle(),
                 Optional.ofNullable(entity.getDescription()),
                 entity.getCreatedAt(),
-                entity.isFavourite());
+                entity.isFavourite(),
+                Optional.ofNullable(entity.getFolderId()));
+                
     }
 }

@@ -69,16 +69,16 @@ public class FileController {
     }
 
     /**
-     * One entry of GET /files. Only these five fields are ever sent: never {@code path} (the stored
+     * One entry of GET /files. Only these sixx fields are ever sent: never {@code path} (the stored
      * file name) or the owner id. {@code description} is always present, {@code null} when there is none.
      */
-    public record FileListItem(String id, String title, String description, Instant createdAt, boolean favourite) {}
+    public record FileListItem(String id, String title, String description, Instant createdAt, boolean favourite,String folderId) {}
 
     /** The logged-in user's files, newest first. The owner comes from the session, never from the request. */
     @GetMapping
     public List<FileListItem> list(@AuthenticationPrincipal AuthenticatedUser user) {
         return documentService.listDocuments(user.userId()).stream()
-                .map(d -> new FileListItem(d.id().toString(), d.title(), d.description().orElse(null), d.createdAt(), d.favourite()))
+                .map(d -> new FileListItem(d.id().toString(), d.title(), d.description().orElse(null), d.createdAt(), d.favourite(),d.folderId().map(UUID::toString).orElse(null)))
                 .toList();
     }
 

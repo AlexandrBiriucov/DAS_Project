@@ -150,7 +150,7 @@ class DocumentServiceTests {
     @Test
     void listsTheGivenOwnersDocumentsFromTheRepository() {
         // GIVEN
-        var summary = new DocumentSummary(UUID.randomUUID(), "Tax return", Optional.empty(), Instant.now(), false);
+        var summary = new DocumentSummary(UUID.randomUUID(), "Tax return", Optional.empty(), Instant.now(), false, Optional.empty());
         when(documentRepository.findByOwner(USER_ID)).thenReturn(List.of(summary));
 
         // WHEN

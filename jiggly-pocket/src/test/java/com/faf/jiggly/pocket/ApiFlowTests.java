@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -63,6 +64,9 @@ class ApiFlowTests {
     private UserService userService;
 
     /** One "user" = one HTTP client with its own cookie jar. */
+    @Autowired
+    private JdbcTemplate jdbc;
+
     private HttpClient newClient() {
         return HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
     }
@@ -381,8 +385,9 @@ class ApiFlowTests {
         for (var entry : list) {
             var fields = new ArrayList<String>();
             entry.propertyNames().forEach(fields::add);
-            assertThat(fields).containsExactlyInAnyOrder("id", "title", "description", "createdAt", "favourite");
+            assertThat(fields).containsExactlyInAnyOrder("id", "title", "description", "createdAt", "favourite", "folderId");
             assertThat(entry.get("favourite").asBoolean()).isFalse();   // a new file has no star
+            assertThat(entry.get("folderId").isNull()).isTrue();         // and is in no folder
             assertThat(Instant.parse(entry.get("createdAt").asString())).isBefore(Instant.now().plusSeconds(1));
         }
         // newest first: b.txt (no description) then a.txt; empty description is sent as null
@@ -1054,6 +1059,28 @@ class ApiFlowTests {
         assertThat(response.statusCode()).isEqualTo(201);
         assertThat(checked[0]).isTrue();
         assertThat(seen).isEmpty();
+    }
+
+    // ---------- folders (FO.3) ----------
+
+    /** Without a folder the field is there and null (never a 500), with one it's the folder's id. */
+    @Test
+    void listTellsTheFolderOfEachFile() throws Exception {
+        var alice = loggedIn();
+        var inside = extractId(upload(alice, "inside.txt", "data".getBytes()));
+        upload(alice, "outside.txt", "data".getBytes());
+        var folder = extractId(postJson(alice, "/folders", "{\"name\":\"Photos\"}"));
+        jdbc.update("update documents set folder_id = ? where id = ?", UUID.fromString(folder), UUID.fromString(inside));
+
+        var list = json(get(alice, "/files"));
+        assertThat(titles(list)).containsExactly("outside.txt", "inside.txt");
+        assertThat(list.get(0).get("folderId").isNull()).isTrue();
+        assertThat(list.get(1).get("folderId").asString()).isEqualTo(folder);
+
+        jdbc.update("delete from folders where id = ?", UUID.fromString(folder));
+        list = json(get(alice, "/files"));
+        assertThat(titles(list)).containsExactly("outside.txt", "inside.txt");   // the file outlives its folder
+        assertThat(list.get(1).get("folderId").isNull()).isTrue();
     }
 
     // ---------- favourites (RF.2) ----------
