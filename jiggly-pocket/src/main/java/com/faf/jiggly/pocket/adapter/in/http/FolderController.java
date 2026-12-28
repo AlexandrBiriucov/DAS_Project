@@ -9,8 +9,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,6 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.function.Predicate;
 
 /** Like FileController: only for normal users, never for admins (SecurityConfig, and again here as a second layer). */
 @RestController
@@ -62,7 +67,50 @@ public class FolderController {
             var id = folderService.createFolder(user.userId(), body.name());
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id.toString()));
         } catch (FolderService.RefusedException e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage()));   // our own fixed messages
+            return conflict(e);
         }
+    }
+
+    /** 204; 400 and 409 like above; 404 for unknown and other people's folders. */
+    @PutMapping("/{id}/name")
+    public ResponseEntity<?> rename(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                    @Valid @RequestBody FolderRequest body) {
+        try {
+            return change(id, folderId -> folderService.renameFolder(user.userId(), folderId, body.name()));
+        } catch (FolderService.RefusedException e) {
+            return conflict(e);
+        }
+    }
+
+    /** Sets or removes the star: 204, also if nothing changed; 404 like above. */
+    @PutMapping("/{id}/favourite")
+    public ResponseEntity<?> setFavourite(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id,
+                                          @Valid @RequestBody FileController.FavouriteRequest body) {
+        return change(id, folderId -> folderService.setFavourite(user.userId(), folderId, body.favourite()));
+    }
+
+    /** 204: the folder is gone, its files are in no folder any more. 404 like above. */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> delete(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String id) {
+        return change(id, folderId -> folderService.deleteFolder(user.userId(), folderId));
+    }
+
+    /** Runs the change: 204 if it worked. Unknown, invalid and other people's ids all give the same 404. */
+    private static ResponseEntity<?> change(String id, Predicate<UUID> action) {
+        UUID folderId;
+        try {
+            folderId = UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            return notFound();
+        }
+        return action.test(folderId) ? ResponseEntity.noContent().build() : notFound();
+    }
+
+    private static ResponseEntity<?> notFound() {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Not found"));
+    }
+
+    private static ResponseEntity<Map<String, String>> conflict(FolderService.RefusedException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage()));   // our own fixed messages
     }
 }

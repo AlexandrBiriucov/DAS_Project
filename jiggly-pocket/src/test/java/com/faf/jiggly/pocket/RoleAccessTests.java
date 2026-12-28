@@ -186,7 +186,10 @@ class RoleAccessTests {
                 admin.send("DELETE", "/files/" + fileId + "/folder"),
                 admin.send("DELETE", "/files/" + fileId),
                 admin.send("GET", "/folders"),
-                admin.send("POST", "/folders", "application/json", "{\"name\":\"x\"}"))) {
+                admin.send("POST", "/folders", "application/json", "{\"name\":\"x\"}"),
+                admin.send("PUT", "/folders/" + UUID.randomUUID() + "/name", "application/json", "{\"name\":\"x\"}"),
+                admin.send("PUT", "/folders/" + UUID.randomUUID() + "/favourite", "application/json", "{\"favourite\":true}"),
+                admin.send("DELETE", "/folders/" + UUID.randomUUID()))) {
             assertThat(response.statusCode()).as(response.request().method() + " " + response.uri().getPath()).isEqualTo(403);
             assertThat(response.body()).isEqualTo(FORBIDDEN);
         }

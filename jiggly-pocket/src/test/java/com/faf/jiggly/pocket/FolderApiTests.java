@@ -17,6 +17,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Folders over HTTP (Phase Folders). Admins: RoleAccessTests. The rules of the database: FolderSchemaTests. */
 @SpringBootTest(
@@ -70,6 +72,36 @@ class FolderApiTests {
 
         HttpResponse<String> create(String name) throws Exception {
             return createRaw(JSON.writeValueAsString(name));
+        }
+
+        /** Creates it and returns its id. */
+        String newFolder(String name) throws Exception {
+            var response = create(name);
+            assertThat(response.statusCode()).isEqualTo(201);
+            return JSON.readTree(response.body()).get("id").asString();
+        }
+
+        HttpResponse<String> rename(String id, String name) throws Exception {
+            return send("PUT", "/folders/" + id + "/name", JSON.writeValueAsString(Map.of("name", name)), true);
+        }
+
+        HttpResponse<String> star(String id, boolean favourite) throws Exception {
+            return send("PUT", "/folders/" + id + "/favourite", "{\"favourite\":" + favourite + "}", true);
+        }
+
+        HttpResponse<String> delete(String id) throws Exception {
+            return send("DELETE", "/folders/" + id, null, true);
+        }
+
+        /** Uploads a small text file and returns its id. */
+        String upload(String fileName, String content) throws Exception {
+            var body = "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + fileName
+                    + "\"\r\nContent-Type: text/plain\r\n\r\n" + content + "\r\n--XX--\r\n";
+            var response = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/files/upload"))
+                    .header("Content-Type", "multipart/form-data; boundary=XX").header("X-XSRF-TOKEN", token())
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(201);
+            return JSON.readTree(response.body()).get("id").asString();
         }
 
         List<JsonNode> folders() throws Exception {
@@ -224,5 +256,155 @@ class FolderApiTests {
         assertThat(tooMany.statusCode()).isEqualTo(409);
         assertThat(tooMany.body()).isEqualTo("{\"error\":\"You can have at most 100 folders\"}");
         assertThat(user().create("first").statusCode()).isEqualTo(201);   // counts only for Alice
+    }
+
+    // ---------- rename, star, delete (FO.4) ----------
+
+    private static void assertNotFound(HttpResponse<String> response, String what) {
+        assertThat(response.statusCode()).as(what).isEqualTo(404);
+        assertThat(response.body()).as(what).isEqualTo("{\"error\":\"Not found\"}");
+    }
+
+    @Test
+    void ownerRenamesAFolder() throws Exception {
+        var alice = user();
+        var id = alice.newFolder("Photos");
+        alice.newFolder("Work");
+
+        for (var name : List.of("Holidays", "HOLIDAYS", "HOLIDAYS")) {   // its own name is not "taken"
+            var response = alice.rename(id, " " + name + " ");
+            assertThat(response.statusCode()).as(name).isEqualTo(204);
+            assertThat(response.body()).isEmpty();
+            assertThat(alice.names()).containsExactly(name, "Work");     // only this one
+        }
+        assertThat(alice.create("Photos").statusCode()).isEqualTo(201);  // the old name is free again
+    }
+
+    @Test
+    void aFolderCannotGetTheNameOfAnotherOne() throws Exception {
+        var alice = user();
+        var id = alice.newFolder("Photos");
+        alice.newFolder("Work");
+
+        var response = alice.rename(id, "wORK");
+        assertThat(response.statusCode()).isEqualTo(409);
+        assertThat(response.body()).isEqualTo(NAME_TAKEN);
+        assertThat(alice.names()).containsExactly("Photos", "Work");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "\"\"", "\"   \"", "\"a/b\"", "\"a\\\"b\"", "\"..\"", "\"a\\u0000b\"", "\"a\\ud83d\""})
+    void badNewNamesAreRefused(String json) throws Exception {
+        var alice = user();
+        var id = alice.newFolder("Photos");
+
+        assertThat(alice.send("PUT", "/folders/" + id + "/name", "{\"name\":" + json + "}", true).statusCode()).isEqualTo(400);
+        assertThat(alice.rename(id, "x".repeat(101)).statusCode()).isEqualTo(400);
+        assertThat(alice.names()).containsExactly("Photos");
+    }
+
+    /** Each rename waits for the name the other one gives up; Postgres stops one of them. That must not be a 500. */
+    @Test
+    void swappingTwoNamesAtTheSameMomentIsRefused() throws Exception {
+        var alice = user();
+        var a = alice.newFolder("a");
+        var b = alice.newFolder("b");
+        alice.token();
+
+        try (var threads = Executors.newSingleThreadExecutor(); var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var other = connection.createStatement()) {
+                other.execute("set local deadlock_timeout = '30s'");   // so it's the request that is stopped
+                other.execute("update folders set name = 'c' where id = '" + b + "'");
+                var request = threads.submit(() -> alice.rename(a, "b"));
+                var end = Instant.now().plusSeconds(10);
+                while (jdbc.queryForObject("select count(*) from pg_stat_activity where wait_event_type = 'Lock' "
+                        + "and query like 'update folders%'", Integer.class) == 0) {
+                    assertThat(Instant.now()).as("the rename never waited").isBefore(end);
+                    Thread.sleep(20);
+                }
+                // Waits for the request, which waits for us. Once that is stopped, "a" keeps its name, so this is refused too.
+                assertThatThrownBy(() -> other.execute("update folders set name = 'a' where id = '" + b + "'"))
+                        .hasMessageContaining("folders_owner_name_unique");
+                assertThat(request.get().statusCode()).isEqualTo(409);
+            } finally {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            }
+        }
+        assertThat(alice.names()).containsExactly("a", "b");
+    }
+
+    @Test
+    void ownerSetsAndRemovesTheStarOfAFolder() throws Exception {
+        var alice = user();
+        var id = alice.newFolder("Photos");
+        alice.newFolder("Work");
+
+        for (var favourite : List.of(true, true, false)) {   // the second time changes nothing and is not an error
+            assertThat(alice.star(id, favourite).statusCode()).isEqualTo(204);
+            assertThat(alice.folders().getFirst().get("favourite").asBoolean()).isEqualTo(favourite);
+            assertThat(alice.folders().getLast().get("favourite").asBoolean()).isFalse();
+        }
+        for (var json : List.of("{}", "{\"favourite\":null}", "{\"favourite\":\"maybe\"}")) {
+            assertThat(alice.send("PUT", "/folders/" + id + "/favourite", json, true).statusCode()).as(json).isEqualTo(400);
+        }
+    }
+
+    @Test
+    void deletingAFolderKeepsItsFiles() throws Exception {
+        var alice = user();
+        var photos = alice.newFolder("Photos");
+        var work = alice.newFolder("Work");
+        var inside = alice.upload("inside.txt", "still here");
+        var elsewhere = alice.upload("elsewhere.txt", "other");
+        alice.send("PUT", "/files/" + inside + "/folder", "{\"folderId\":\"" + photos + "\"}", true);
+        alice.send("PUT", "/files/" + inside + "/favourite", "{\"favourite\":true}", true);
+        alice.send("PUT", "/files/" + elsewhere + "/folder", "{\"folderId\":\"" + work + "\"}", true);
+
+        assertThat(alice.delete(photos).statusCode()).isEqualTo(204);
+
+        assertThat(alice.names()).containsExactly("Work");
+        var files = JSON.readTree(alice.send("GET", "/files", null, false).body());   // newest first
+        assertThat(files.get(0).get("folderId").asString()).isEqualTo(work);
+        assertThat(files.get(1).get("folderId").isNull()).isTrue();
+        assertThat(files.get(1).get("favourite").asBoolean()).isTrue();
+        assertThat(alice.send("GET", "/files/" + inside, null, false).body()).isEqualTo("still here");
+        assertNotFound(alice.delete(photos), "already deleted");
+    }
+
+    /** The same answer for all of them, so Bob can't find out which folders exist. */
+    @Test
+    void nobodyCanChangeTheFoldersOfOthers() throws Exception {
+        var alice = user();
+        var bob = user();
+        var alicesFolder = alice.newFolder("Private");
+        bob.newFolder("Work");
+        var before = alice.folders();
+
+        for (var id : List.of(alicesFolder, UUID.randomUUID().toString(), "abc", "%27%20or%201=1")) {
+            assertNotFound(bob.rename(id, "Stolen"), id);
+            assertNotFound(bob.rename(id, "Work"), id);
+            assertNotFound(bob.star(id, true), id);
+            assertNotFound(bob.delete(id), id);
+        }
+        assertThat(alice.folders()).isEqualTo(before);
+        assertThat(bob.names()).containsExactly("Work");
+    }
+
+    @Test
+    void changingAFolderNeedsLoginAndToken() throws Exception {
+        var alice = user();
+        var id = alice.newFolder("Photos");
+        var nobody = new Browser();
+
+        for (var request : List.of(List.of("PUT", "/name", "{\"name\":\"x\"}"), List.of("PUT", "/favourite", "{\"favourite\":true}"),
+                List.of("DELETE", "", "{}"))) {
+            var path = "/folders/" + id + request.get(1);
+            assertThat(nobody.send(request.get(0), path, request.get(2), true).statusCode()).as(path).isEqualTo(401);
+            assertThat(alice.send(request.get(0), path, request.get(2), false).statusCode()).as(path).isEqualTo(403);
+        }
+        assertThat(alice.names()).containsExactly("Photos");
+        assertThat(alice.folders().getFirst().get("favourite").asBoolean()).isFalse();
     }
 }

@@ -392,6 +392,17 @@ console.table(await (await fetch('/files')).json())   // folderId is filled
 (await fetch(`/files/${file.id}/folder`, {method: 'DELETE', headers: {'X-XSRF-TOKEN': token()}})).status   // 204, folderId is null again
 ```
 
+Rename, star and delete the first folder (FO.4; same console, after the lines above):
+```js
+const change = async (method, path, body) => (await fetch(`/folders/${folder.id}${path}`, {method,
+  body: body && JSON.stringify(body), headers: {'Content-Type': 'application/json', 'X-XSRF-TOKEN': token()}})).status
+await change('PUT', '/name', {name: 'Holidays'})        // 204
+await change('PUT', '/favourite', {favourite: true})    // 204
+console.table(await (await fetch('/folders')).json())   // new name, favourite is true
+await change('DELETE', '')                              // 204, its files are still in /files with folderId null
+await change('DELETE', '')                              // 404, already gone
+```
+
 ### Star a file (`PUT /files/{id}/favourite`)
 
 On the page: click the star of a file in **My files**: it moves to the top, also after a reload, and is listed under

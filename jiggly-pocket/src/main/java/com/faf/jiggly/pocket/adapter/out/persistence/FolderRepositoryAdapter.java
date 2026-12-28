@@ -5,6 +5,7 @@ import com.faf.jiggly.pocket.domain.model.UserId;
 import com.faf.jiggly.pocket.domain.port.FolderRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -46,6 +47,31 @@ public class FolderRepositoryAdapter implements FolderRepository {
             }
             throw e;   // anything else is a real problem
         }
+    }
+
+    @Override
+    public RenameResult rename(UserId owner, UUID id, String name) {
+        try {
+            return jpa.rename(id, owner.id(), name) == 1 ? RenameResult.DONE : RenameResult.NOT_FOUND;
+        } catch (DataIntegrityViolationException e) {
+            if (isNameTaken(e)) {
+                return RenameResult.NAME_TAKEN;
+            }
+            throw e;   // anything else is a real problem
+        } catch (PessimisticLockingFailureException e) {
+            // two folders swap their names at the same moment: each waits for the other's name, Postgres stops one
+            return RenameResult.NAME_TAKEN;
+        }
+    }
+
+    @Override
+    public boolean setFavourite(UserId owner, UUID id, boolean favourite) {
+        return jpa.setFavourite(id, owner.id(), favourite) == 1;
+    }
+
+    @Override
+    public boolean delete(UserId owner, UUID id) {
+        return jpa.delete(id, owner.id()) == 1;
     }
 
     private static boolean isNameTaken(DataIntegrityViolationException e) {

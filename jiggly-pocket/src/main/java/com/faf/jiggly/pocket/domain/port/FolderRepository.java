@@ -15,4 +15,15 @@ public interface FolderRepository {
 
     /** Stores a new folder without a star. False if this owner already has one with this name ("Photos" = "photos"). */
     boolean create(UserId owner, UUID id, String name);
+
+    enum RenameResult { DONE, NOT_FOUND, NAME_TAKEN }
+
+    /** Changes only the name. NOT_FOUND: no such folder, or it belongs to somebody else. */
+    RenameResult rename(UserId owner, UUID id, String name);
+
+    /** Sets or removes the star. False if there is no such folder or it belongs to somebody else. */
+    boolean setFavourite(UserId owner, UUID id, boolean favourite);
+
+    /** Deletes the folder; its files stay and are in no folder afterwards. False like above. */
+    boolean delete(UserId owner, UUID id);
 }
