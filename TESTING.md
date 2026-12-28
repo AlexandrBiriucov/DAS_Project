@@ -851,16 +851,16 @@ Import `postman/Jiggly.postman_collection.json` (Postman: **Import** → pick th
 `https://localhost` (mode B); change it in the collection's **Variables** tab to `http://localhost:8080` for mode A.
 For mode B turn off **Settings → General → SSL certificate verification** (we made the certificate ourselves); turn it on
 again afterwards.
-A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST and DELETE sends it.
+A collection script saves the `XSRF-TOKEN` cookie into `{{xsrf}}` after every response, and every POST, PUT and DELETE sends it.
 Run the folders top to bottom (Postman has one cookie jar, so one session at a time); each request has a test on the expected status (see the **Test Results** tab).
 
 | Folder | Requests | Expected |
 |---|---|---|
 | 1. Alice: account | Get CSRF token → Register Alice → Login Alice → Who am I | 200, 201 (or 409), 200, 200 |
-| 2. Alice: files | Upload file (pick a file in Body) → Star the file (204) → Rename the file (204) → a refused name (400) → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt`/`favourite` |
+| 2. Alice: files | Upload file (pick a file in Body) → Star the file (204) → Rename the file (204) → a refused name (400) → Create a folder (201), the same name again (409), put the file in (204), star and rename the folder (204), List my folders → Download file → **List my files** | 201 (id saved in `{{fileId}}`), 200, 200 with the file in the list, only `id`/`title`/`description`/`createdAt`/`favourite`/`folderId` |
 | 3. Security demos | 400, 415, **null byte in email 400**, **broken upload 400**, 403, 404, delete without CSRF 403, logout 204, then 401, 401, 401 | as in each request's name |
-| 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404 |
-| 5. Alice: delete her file | Get CSRF token → Login Alice → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 200, 204, 404, 200 without `{{fileId}}` |
+| 4. Bob | Get CSRF token → Register Bob → Login Bob → Demo: Bob downloads Alice's file → Demo: Bob lists files -> only his own → **Demo: Bob deletes Alice's file -> 404** → the same with Alice's folder → Bob uploads his own file → **Demo: Bob puts his own file into Alice's folder -> 404** | 200, 201 (or 409), 200, 404, 200 without `{{fileId}}`, 404, 201, 404 |
+| 5. Alice: delete her file | Get CSRF token → Login Alice → take the file out of the folder and put it back → **Delete the folder** → the file outlives its folder → Download file (still there after Bob's delete) → **Delete file** → Demo: download after delete -> 404 → List my files (deleted file is gone) | 200, 200, 204, 204, 204, 200, 200, 204, 404, 200 without `{{fileId}}` |
 | 6. 2FA (Carol) | see below | as in each request's name |
 
 **Folder 6: 2FA demo.** Its own user Carol (`{{carolEmail}}`), so Alice and Bob keep logging in without a code.

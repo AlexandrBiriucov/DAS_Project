@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Jiggly",
-    "description": "Requests for the Jiggly file vault. Run 'Get CSRF token' first. The collection script saves the XSRF-TOKEN cookie into {{xsrf}} after every response, and every POST and DELETE sends it in the X-XSRF-TOKEN header. Change {{base}} to http://localhost:8080 for a local java -jar run. Folder 6 is the 2FA demo with its own user Carol; it needs codes from an authenticator app (variable totpCode).",
+    "description": "Requests for the Jiggly file vault. Run 'Get CSRF token' first. The collection script saves the XSRF-TOKEN cookie into {{xsrf}} after every response, and every POST, PUT and DELETE sends it in the X-XSRF-TOKEN header. Change {{base}} to http://localhost:8080 for a local java -jar run. Folder 6 is the 2FA demo with its own user Carol; it needs codes from an authenticator app (variable totpCode).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -40,6 +40,18 @@
     },
     {
       "key": "fileId",
+      "value": ""
+    },
+    {
+      "key": "folderId",
+      "value": ""
+    },
+    {
+      "key": "folderName",
+      "value": ""
+    },
+    {
+      "key": "bobFileId",
       "value": ""
     },
     {
@@ -660,6 +672,349 @@
           ]
         },
         {
+          "name": "Create a folder",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"{{folderName}}\"}"
+            },
+            "url": {
+              "raw": "{{base}}/folders",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders"
+              ]
+            },
+            "description": "The returned id is saved into {{folderId}}. The name contains the time, so the collection can run again."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('folderName', 'Photos ' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "if (j.id) { pm.collectionVariables.set('folderId', j.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: the same folder name again -> 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"{{folderName}}\"}"
+            },
+            "url": {
+              "raw": "{{base}}/folders",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders"
+              ]
+            },
+            "description": "The database decides this (unique index), so also many requests at the same moment give only one folder."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: folder name with a path -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"../../etc\"}"
+            },
+            "url": {
+              "raw": "{{base}}/folders",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders"
+              ]
+            },
+            "description": "Same rules as for file names."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Put the file into the folder",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"folderId\": \"{{folderId}}\"}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/folder",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "folder"
+              ]
+            },
+            "description": "The file and the folder must both belong to the logged-in user."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: put the file into an unknown folder -> 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"folderId\": \"00000000-0000-0000-0000-000000000000\"}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/folder",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "folder"
+              ]
+            },
+            "description": "The file stays in the folder it is in."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a folder that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Star the folder",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"favourite\": true}"
+            },
+            "url": {
+              "raw": "{{base}}/folders/{{folderId}}/favourite",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders",
+                "{{folderId}}",
+                "favourite"
+              ]
+            },
+            "description": "Send it twice: still 204."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rename the folder",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"{{folderName}} renamed\"}"
+            },
+            "url": {
+              "raw": "{{base}}/folders/{{folderId}}/name",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders",
+                "{{folderId}}",
+                "name"
+              ]
+            },
+            "description": "409 if another folder has this name."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my folders",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/folders",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders"
+              ]
+            },
+            "description": "Only the logged-in user's folders, sorted by name, never the owner id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Only id, name, favourite, createdAt', () => {",
+                  "  pm.response.json().forEach(f => pm.expect(Object.keys(f)).to.have.members(['id', 'name', 'favourite', 'createdAt']));",
+                  "});",
+                  "pm.test('The new name, and the star is on', () => {",
+                  "  const folder = pm.response.json().find(f => f.id === pm.collectionVariables.get('folderId'));",
+                  "  pm.expect(folder.name).to.match(/renamed$/);",
+                  "  pm.expect(folder.favourite).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Download file",
           "request": {
             "method": "GET",
@@ -702,7 +1057,7 @@
                 "files"
               ]
             },
-            "description": "Lists the logged-in user's files, newest first: id, title, description (null if none) and createdAt. Never the stored file name (path) or the owner id."
+            "description": "Lists the logged-in user's files, newest first: id, title, description (null if none), createdAt, favourite and folderId (null: in no folder). Never the stored file name (path) or the owner id."
           },
           "event": [
             {
@@ -711,13 +1066,14 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Only id, title, description, createdAt', () => {",
-                  "  pm.response.json().forEach(f => pm.expect(Object.keys(f)).to.have.members(['id', 'title', 'description', 'createdAt', 'favourite']));",
+                  "pm.test('Only the six harmless fields', () => {",
+                  "  pm.response.json().forEach(f => pm.expect(Object.keys(f)).to.have.members(['id', 'title', 'description', 'createdAt', 'favourite', 'folderId']));",
                   "});",
-                  "pm.test('The new name, and the star is on', () => {",
+                  "pm.test('The new name, the star is on, and it is in the folder', () => {",
                   "  const file = pm.response.json().find(f => f.id === pm.collectionVariables.get('fileId'));",
                   "  pm.expect(file.title).to.match(/^renamed in Postman/);",
                   "  pm.expect(file.favourite).to.eql(true);",
+                  "  pm.expect(file.folderId).to.eql(pm.collectionVariables.get('folderId'));",
                   "});"
                 ]
               }
@@ -1166,6 +1522,41 @@
           ]
         },
         {
+          "name": "Demo: delete the folder without CSRF header -> 403",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/folders/{{folderId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders",
+                "{{folderId}}"
+              ]
+            },
+            "description": "Alice is logged in, but the X-XSRF-TOKEN header is disabled (unchecked) on purpose: a forged DELETE from another site. The folder is not deleted."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: logout",
           "request": {
             "method": "POST",
@@ -1287,6 +1678,63 @@
           ]
         },
         {
+          "name": "Demo: list folders after logout -> 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/folders",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders"
+              ]
+            },
+            "description": "Folders need a login like files."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get CSRF token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/auth/csrf",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "auth",
+                "csrf"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Demo: guess a password (send 6 times) -> 401, then 429",
           "request": {
             "method": "POST",
@@ -1337,7 +1785,7 @@
       ]
     },
     {
-      "name": "4. Bob tries Alice's file (IDOR)",
+      "name": "4. Bob tries Alice's file and folder (IDOR)",
       "item": [
         {
           "name": "Get CSRF token",
@@ -1633,6 +2081,274 @@
               }
             }
           ]
+        },
+        {
+          "name": "Demo: Bob lists folders -> only his own",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/folders",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders"
+              ]
+            },
+            "description": "Alice's folder is not there."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"Alice's folder is not in Bob's list\", () => {",
+                  "  pm.expect(pm.response.json().map(f => f.id)).to.not.include(pm.collectionVariables.get('folderId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: Bob renames Alice's folder -> 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"hacked\"}"
+            },
+            "url": {
+              "raw": "{{base}}/folders/{{folderId}}/name",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders",
+                "{{folderId}}",
+                "name"
+              ]
+            },
+            "description": "The owner is part of the UPDATE statement."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a folder that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: Bob deletes Alice's folder -> 404",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/folders/{{folderId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders",
+                "{{folderId}}"
+              ]
+            },
+            "description": "Same answer as for a folder that doesn't exist."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a folder that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: Bob takes Alice's file out of her folder -> 404",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/folder",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "folder"
+              ]
+            },
+            "description": "Not his file."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a file that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bob uploads his own file",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "multipart/form-data; boundary=xyz"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "--xyz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"bob.txt\"\r\nContent-Type: text/plain\r\n\r\nBob's file\r\n--xyz--\r\n"
+            },
+            "url": {
+              "raw": "{{base}}/files/upload",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "upload"
+              ]
+            },
+            "description": "A small text file, written directly in the body, so nothing has to be picked. Its id is saved into {{bobFileId}}."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "if (j.id) { pm.collectionVariables.set('bobFileId', j.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: Bob puts his own file into Alice's folder -> 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"folderId\": \"{{folderId}}\"}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{bobFileId}}/folder",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{bobFileId}}",
+                "folder"
+              ]
+            },
+            "description": "The file is his, the folder isn't: both are checked in the same UPDATE, and the database's foreign key would refuse it too."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a folder that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bob deletes his own file",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/files/{{bobFileId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{bobFileId}}"
+              ]
+            },
+            "description": "Cleans up."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1710,6 +2426,185 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Take the file out of the folder",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/folder",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "folder"
+              ]
+            },
+            "description": "Also 204 if it is in no folder. The file is not deleted."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Put the file back into the folder",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"folderId\": \"{{folderId}}\"}"
+            },
+            "url": {
+              "raw": "{{base}}/files/{{fileId}}/folder",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files",
+                "{{fileId}}",
+                "folder"
+              ]
+            },
+            "description": "So the next request deletes a folder with a file in it."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete the folder",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/folders/{{folderId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders",
+                "{{folderId}}"
+              ]
+            },
+            "description": "Only the folder, never the files in it."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: delete the folder again -> 404",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-XSRF-TOKEN",
+                "value": "{{xsrf}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base}}/folders/{{folderId}}",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "folders",
+                "{{folderId}}"
+              ]
+            },
+            "description": "Already gone."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Same answer as for a folder that does not exist', () => pm.expect(pm.response.json()).to.eql({ error: 'Not found' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Demo: the file outlives its folder",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/files",
+              "host": [
+                "{{base}}"
+              ],
+              "path": [
+                "files"
+              ]
+            },
+            "description": "The file is still in the list, now in no folder."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Still there, in no folder', () => {",
+                  "  const file = pm.response.json().find(f => f.id === pm.collectionVariables.get('fileId'));",
+                  "  pm.expect(file.folderId).to.eql(null);",
+                  "});"
                 ]
               }
             }
