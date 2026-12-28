@@ -20,7 +20,11 @@
 <div id="files-view" class="dash">
     <main class="dash__main">
         <header class="page-head">
-            <h1 class="dash__title">My files</h1>
+            <!-- in an open folder: its name, and the way back above it -->
+            <div>
+                <a id="folder-back" class="back-link" href="/files.html#" hidden><span class="icon icon--back"></span>My files</a>
+                <h1 id="files-title" class="dash__title">My files</h1>
+            </div>
             <div id="files-actions" class="actions"></div>
         </header>
 
@@ -30,9 +34,9 @@
                    aria-label="Search your files" autocomplete="off">
         </label>
 
-        <!-- folders and storage: shown by files.js when they are switched on in js/features.js -->
+        <!-- filled by files.js; hidden without folders and inside a folder -->
         <section id="folders-section" class="section" hidden>
-            <div id="folders-head" class="card__head"></div>
+            <h2 class="section-title">Folders</h2>
             <div id="folders" class="folders"></div>
         </section>
 
@@ -43,7 +47,7 @@
 
         <section class="section">
             <div class="files__head">
-                <h2 class="section-title">Files</h2>
+                <h2 id="list-title" class="section-title">Files</h2>
                 <span id="file-count" class="badge">0</span>
                 <label class="sort">
                     <span>Sort</span>
@@ -61,7 +65,7 @@
 
     <aside class="dash__side">
         <section class="card section">
-            <h2 class="section-title">Add files</h2>
+            <h2 id="upload-title" class="section-title">Add files</h2>
             <p id="upload-info" class="alert alert--success" role="status" hidden></p>
             <p id="upload-error" class="alert alert--error" role="alert" hidden></p>
             <form id="upload-form" class="form" method="post">
@@ -81,6 +85,7 @@
             <ul id="uploads" class="uploads"></ul>
         </section>
 
+        <!-- shown by files.js when it is switched on in js/features.js -->
         <section id="storage" class="card section" hidden></section>
 
         <section class="card section">

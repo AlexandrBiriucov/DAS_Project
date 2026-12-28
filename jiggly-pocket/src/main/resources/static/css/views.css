@@ -213,37 +213,102 @@
 
 .folders {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
     gap: 0.8rem;
 }
 
 .folder {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    position: relative;
+    display: flex;
     align-items: center;
-    column-gap: 0.7rem;
-    padding: 0.8rem 0.9rem;
+    gap: 0.2rem;
+    padding: 0.7rem 0.5rem 0.7rem 0.9rem;
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--panel);
-    color: var(--text);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
 }
 
-.folder .icon {
-    grid-row: span 2;
+.folder > .icon {
+    flex: none;
+    margin-right: 0.6rem;
     color: var(--accent);
 }
 
-.folder__name {
-    font-weight: 600;
-    overflow-wrap: anywhere;
+.folder__link {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
 }
 
-.folder:hover {
+.folder__link:hover {
+    text-decoration: none;
+}
+
+.folder__link::after {
+    content: "";
+    position: absolute;   /* the whole tile opens the folder ... */
+    inset: 0;
+    border-radius: inherit;
+}
+
+.folder > .icon-btn,
+.folder > .menu {
+    position: relative;   /* ... except the buttons, they are above the link */
+}
+
+.folder__name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.folder:hover,
+.folder:focus-within {
     border-color: var(--accent);
+}
+
+.back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 0.3rem;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.back-link[hidden] {
+    display: none;
+}
+
+.back-link .icon {
+    width: 1.1rem;
+    height: 1.1rem;
+}
+
+.dash__title--name {
+    overflow-wrap: anywhere;   /* the user's own name for a folder: not in capitals */
+    text-transform: none;
+}
+
+/* the list in "Move to folder" */
+.choices {
+    display: grid;
+    max-height: 45vh;
+    overflow-y: auto;
+}
+
+.choices--new {
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--line);
+    color: var(--accent);
+}
+
+.choices__name {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 /* ---------- small menu ---------- */
@@ -561,13 +626,12 @@
     transition: transform 0.22s var(--spring), background-color 0.18s, border-color 0.18s, color 0.18s;
 }
 
-.folder:hover,
+.folder:not(:has(.menu__list:not([hidden]))):hover,
 .screen:hover {
     transform: translateY(-3px);
 }
 
 .tab:active,
-.folder:active,
 .screen:active {
     transform: scale(0.97);
 }

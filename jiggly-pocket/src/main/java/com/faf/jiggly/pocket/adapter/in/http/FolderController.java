@@ -2,7 +2,7 @@ package com.faf.jiggly.pocket.adapter.in.http;
 
 import com.faf.jiggly.pocket.domain.usecase.FolderService;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
@@ -51,12 +51,10 @@ public class FolderController {
     }
 
     public record FolderRequest(
-            @NotNull(message = "Name is required")
+            // One @Pattern only: two of them on one field are compiled wrongly by VS Code's compiler (500 at runtime).
+            @NotBlank(message = "Name is required")
             @Size(max = MAX_NAME_LENGTH, message = "Folder name must be at most " + MAX_NAME_LENGTH + " characters")
-            @Pattern.List({
-                    // at least one character that isn't a space of any kind
-                    @Pattern(regexp = InputRules.NOT_ONLY_SPACES, message = "Name is required"),
-                    @Pattern(regexp = InputRules.FILE_NAME, message = "Name must not contain quotes, slashes or control characters")})
+            @Pattern(regexp = InputRules.FOLDER_NAME, message = "Name must not contain quotes, slashes or control characters")
             String name) {}
 
     /** 201 with the id; 400 for a name that can't be used; 409 if the name is taken or there are too many folders. */

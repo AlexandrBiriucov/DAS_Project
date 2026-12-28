@@ -6,7 +6,7 @@
 export const FEATURES = {
     rename: true,
     favourites: true,
-    folders: false,
+    folders: true,
     trash: false,
     storage: false,
     deleteAccount: false,

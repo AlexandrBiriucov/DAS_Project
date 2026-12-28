@@ -195,7 +195,7 @@ export const api = {
      */
     listActivity: (kind, page) => request("GET", `/auth/activity?${eventQuery(kind, page)}`),
 
-    /** [{id, title, description, createdAt, favourite}], newest first. */
+    /** [{id, title, description, createdAt, favourite, folderId}], newest first; folderId is null in no folder. */
     listFiles: () => request("GET", "/files"),
 
     /** onProgress(0..1) is called while the bytes are sent. */
@@ -215,6 +215,24 @@ export const api = {
     setFavourite: (id, favourite) => request("PUT", `/files/${encodeURIComponent(id)}/favourite`, { json: { favourite } }),
 
     deleteFile: (id) => request("DELETE", `/files/${encodeURIComponent(id)}`),
+
+    /** 204. Puts the file into a folder; null takes it out again. 404 also if the folder is gone. */
+    moveFile: (id, folderId) => (folderId === null
+        ? request("DELETE", `/files/${encodeURIComponent(id)}/folder`)
+        : request("PUT", `/files/${encodeURIComponent(id)}/folder`, { json: { folderId } })),
+
+    // ---------- folders ----------
+
+    /** [{id, name, favourite, createdAt}], sorted by name. */
+    listFolders: () => request("GET", "/folders"),
+
+    /** {id}. 400 (bad name) and 409 (name taken, too many folders) with a text for the user; the same for renaming. */
+    createFolder: (name) => request("POST", "/folders", { json: { name } }),
+    renameFolder: (id, name) => request("PUT", `/folders/${encodeURIComponent(id)}/name`, { json: { name } }),
+    setFolderFavourite: (id, favourite) => request("PUT", `/folders/${encodeURIComponent(id)}/favourite`, { json: { favourite } }),
+
+    /** 204. Only the folder: its files stay and are in no folder afterwards. */
+    deleteFolder: (id) => request("DELETE", `/folders/${encodeURIComponent(id)}`),
 
     /** The bytes of a file, for the preview. */
     fileContent: (id) => request("GET", `/files/${encodeURIComponent(id)}`, { blob: true }),

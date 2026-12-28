@@ -67,7 +67,7 @@ async function renderHome(main, me) {
     main.append(
         el("div", { class: "number-tiles" },
             numberTile(files.length === 1 ? "file" : "files", files.length, "files"),
-            FEATURES.favourites && numberTile("favourites", files.filter((file) => file.favourite).length, "star"),
+            FEATURES.favourites && numberTile("favourite files", files.filter((file) => file.favourite).length, "star"),
             FEATURES.sharing && numberTile("shared with you (sample)", shared.length, "share"),
             numberTile("two-factor login", me.twoFactorEnabled ? "On" : "Off", "phone")),
         el("div", { class: "columns" },
@@ -196,9 +196,9 @@ const SCREENS = [
     ]],
     ["Files", [
         ["Home", "/files.html#home", PARTLY, "Files, 2FA and activity are real, sharing is not"],
-        ["My files", "/files.html", PARTLY, "Upload, preview, search, download and delete are real. Stars and renaming too. Folders and sharing are not"],
+        ["My files", "/files.html", PARTLY, "Upload, preview, search, download and delete are real. Stars, renaming and folders too. Sharing is not"],
         ["Shared", "/files.html#shared", SAMPLE, "Shared with me and by me"],
-        ["Favourites", "/files.html#favourites", WORKS, "Files with a star"],
+        ["Favourites", "/files.html#favourites", WORKS, "Files and folders with a star"],
         ["Recent", "/files.html#recent", WORKS, "Logins, security and file actions"],
         ["Trash", "/files.html#trash", SAMPLE, "Restore or delete for good"],
     ]],

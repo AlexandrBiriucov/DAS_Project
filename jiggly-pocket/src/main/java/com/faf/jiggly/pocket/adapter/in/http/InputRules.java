@@ -21,8 +21,11 @@ public final class InputRules {
     /** For {@code @Pattern}, the new name of a file: also no quote (see isUnsafeFileName), no / or \, not only dots. */
     public static final String FILE_NAME = "(?!\\.+$)[^\\x00-\\x1F\\x7F\\x{D800}-\\x{DFFF}\"/\\\\]*";
 
-    /** For {@code @Pattern}: something is left after strip(); also counts the unusual spaces @NotBlank doesn't know. */
-    public static final String NOT_ONLY_SPACES = "(?sU).*\\S.*";
+    /**
+     * For {@code @Pattern}, the name of a folder: like a file name, and not only spaces of any kind (also unusual ones
+     * that {@code @NotBlank} doesn't know).
+     */
+    static final String FOLDER_NAME = "(?=(?sU:.*\\S))" + FILE_NAME;
 
     private static final Pattern CONTROL_CHAR = Pattern.compile("[\\x00-\\x1F\\x7F\\x{D800}-\\x{DFFF}]");
 

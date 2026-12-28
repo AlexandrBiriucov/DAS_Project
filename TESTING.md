@@ -365,9 +365,18 @@ Expected: `204` with no body; then download `404 {"error":"Not found"}`; the fil
 - The encrypted file is gone too: mode A, look in `C:\DAS_Project\uploads\`; mode B, from `C:\DAS_Project` run
   `docker compose exec jiggly-pocket ls /data/uploads`.
 
-### Folders (`GET` and `POST /folders`, FO.2)
+### Folders (FO.2–FO.6)
 
-Not on the page yet (FO.6). Logged in as a normal user, F12 → Console:
+On the page (**My files**):
+1. **New folder** → a name → **Create**. The same name again ("photos" for "Photos"): the window stays open and says why.
+2. **...** next to a file → **Move to folder**, or tick several files → **Move**. The window can create a new folder too.
+3. Click a folder: only its files, and **Add files to this folder** uploads straight into it. **← My files** or the browser's
+   Back button leads back. Moving a file to **My files** takes it out again.
+4. The star and **...** of a folder: starred folders come first and are listed under **Favourites** (tabs All, Folders, Files);
+   rename; **Delete folder** keeps the files, they are in My files afterwards.
+5. **Search** looks in all folders and shows where a file is ("in Photos").
+
+The same by hand. Logged in as a normal user, F12 → Console:
 
 ```js
 const xsrf = document.cookie.match(/XSRF-TOKEN=([^;]+)/)[1];
@@ -654,7 +663,7 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 4. The **download** icon saves the original file (served as `application/octet-stream` attachment).
    A click on the **name** shows images and text in a window. **...** → **Delete** (or tick several files → **Delete**)
    asks for confirmation, then removes the rows and the encrypted files for good.
-   **Planned features** (folders, sharing, trash, storage, delete account) are hidden until their server
+   **Planned features** (sharing, trash, storage, delete account) are hidden until their server
    part exists: `js/features.js`. To see their screens with sample data, set the switch to `true` there and refresh (don't
    commit that). `allScreens: true` also shows a page with every screen. An admin lands on the real **Users** page.
 5. **Settings** (menu): your email; **Appearance**: six themes, the new colors spread from the clicked card (kept in this browser, cookie `theme`);
@@ -688,7 +697,9 @@ From another computer in the same network: `https://<this PC's IP>/` in mode B (
 | Edited display cookies are harmless (UX.5) | F12 → Console: `document.cookie='theme=<b>x; Path=/'; document.cookie='volume=abc; Path=/'`, reload | default colors, normal volume, no error; the value is never shown on the page |
 | No sound or motion when off (UX.5) | Settings: turn off **Sounds** and **Animations**, click around, reload | silent, nothing moves, still off after the reload |
 | Preview never runs a file (UX.6) | upload a `.txt` with `<script>alert(1)</script>`, click its name | the text is shown, no alert |
-| Sample features send nothing (UX.6) | switch `folders` and `sharing` on in `js/features.js`, F12 → Network, create a folder and share a file | no request at all |
+| Sample features send nothing (UX.6) | switch `sharing` on in `js/features.js`, F12 → Network, share a file | no request at all |
+| Folder names are only text (FO.6) | create a folder called `<img src=x onerror=alert(1)>`, open it, rename it, move a file into it | shown as exactly that text everywhere, no alert |
+| Folders of others (FO.6) | open `/files.html#folder/` + the id of somebody else's folder (or any other id) | "This folder doesn't exist any more", back in My files |
 | Session ended (UX.6) | log out in a second tab, reload `/files.html` in the first | login page with "Please log in. Your session has ended ..." |
 | Sort does not ask the server (UX.1) | F12 → Network on `/files.html`, change **Sort** | no new request; the list is reordered |
 | Download is never opened as a page | download the XSS file from the row above, look at F12 → Network → its response headers | `Content-Type: application/octet-stream`, `Content-Disposition: attachment; ...`, `X-Content-Type-Options: nosniff` |
@@ -920,6 +931,7 @@ design).
 | Mode A: login gives `403 Forbidden` right after using mode B in the same browser | Cookies ignore the port, so both modes share them. Delete the cookies of `localhost` (F12 → Application), or open `http://127.0.0.1:8080`. |
 | `502 Bad Gateway` on `https://localhost` | The app is still starting (about 20 seconds) or has stopped: `docker compose logs jiggly-pocket`. |
 | Every POST gives `403 Forbidden` | The CSRF header is empty: run `Get-Xsrf alice-cookies.txt`; if it prints nothing, get a token first (`/auth/csrf`) or paste the `Get-Xsrf` function into this window. |
+| `Internal server error` only in your own jar, the tests are green | VS Code compiled into `target\classes` with its own compiler. Stop the app and build from zero: `.\mvnw.cmd -pl jiggly-pocket -am clean package -DskipTests` |
 | Download gives 404 for your own file | Uploaded in the other mode (separate upload folders, section 9), or wrong id (use the document id from the upload response). |
 | psql prints `>>` or does nothing | The command was cut off; copy the whole line, ending with the closing `"`. |
 
